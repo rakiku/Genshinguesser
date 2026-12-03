@@ -1,5 +1,5 @@
 /**
- * quiz-engine.js — データクイズ自動生成 & 判定エンジン（選択肢画像対応版）
+ * quiz-engine.js — データクイズ自動生成 & 判定エンジン（選択肢画像対応・ダミー最適化版）
  */
 (function (root, factory) {
   if (typeof module !== 'undefined' && module.exports) {
@@ -26,6 +26,51 @@
     eliteMaterial: 'weapons Enemy material',
     weaponEnemyMaterial: 'weapons Enemy material',
   };
+
+  // 同じ週ボスからドロップする素材グループ（3種セット）
+  const WEEKLY_BOSS_GROUPS = [
+    ['東風の吐息', '東風の爪', '東風の羽根'],
+    ['北風のしっぽ', '北風のリング', '北風の魂箱'],
+    ['魔王の刃・残片', '吞天の鯨・只角', '呑天の鯨・只角', '武煉の魂・孤影'],
+    ['龍王の冠', '血玉の枝', '鍍金の鱗'],
+    ['獄炎の蝶', '溶滅の刻', '灰燼の心'],
+    ['万劫の真意', '凶将の手眼', '禍神の禊涙'],
+    ['傀儡の糸', '空行の虚鈴', '無心の淵鏡'],
+    ['原初のオアシスの初咲き', '太古の樹海の一瞬', '天地に生える蕨'],
+    ['光なき一塊', '光なき糸', '光なき渦の眼'],
+    ['残火の灯燭', '絹織りの羽', '否定と裁決'],
+    ['昇揚のサンプル「ルーク」', '昇揚のサンプル「ナイト」', '昇揚のサンプル「王族」'],
+    ['蝕滅の羽鱗', '蝕滅の陽炎', '蝕滅の焔角'],
+    ['狂人の誓約', '賢医の仮面', '異端の薬瓶'],
+    ['偽りの樹脂', '歪曲した枯れ枝', '冒涜の新芽'],
+  ];
+
+  // 同じ煉武秘境（国）の武器突破素材グループ（3種セット）
+  const WEAPON_BREAK_GROUPS = [
+    ['高塔の王の砕けた夢', '凛風奔狼の郷愁', '獅牙戦士の理想'],
+    ['孤雲寒林の神体', '霧海雲間の転還', '漆黒の隕鉄の塊'],
+    ['遠海夷地の金枝', '鳴神御霊の勇武', '今昔劇画の鬼人'],
+    ['静謐な森のしずくの金符', 'オアシスガーデンの真諦', '烈日権威の往日'],
+    ['無垢な海の金盃', '悠久の弦の響き', '純聖な雫の精髄'],
+    ['灼心を捧げる栄光', '狂乱の聖主の神面', '神秘なる煙の啓示'],
+    ['奇妙な装置の宿願', '長夜の灯火の輝光', '極北の末裔の煌光'],
+    ['蔵に眠る霊薬の狂宴', '蒼星軍勢の征服', '氷の皇帝の訣別'],
+  ];
+
+  const ELEMENT_DMG_STATS = {
+    '炎': '炎元素ダメージ',
+    '水': '水元素ダメージ',
+    '風': '風元素ダメージ',
+    '雷': '雷元素ダメージ',
+    '草': '草元素ダメージ',
+    '氷': '氷元素ダメージ',
+    '岩': '岩元素ダメージ',
+  };
+  const ALL_ELEMENT_DMG_SET = new Set(Object.values(ELEMENT_DMG_STATS));
+
+  function findGroupFor(groups, value) {
+    return groups.find(g => g.includes(value)) || null;
+  }
 
   function resolveIconUrl(rawUrl, imageBase) {
     if (!rawUrl) return '';
@@ -251,6 +296,52 @@
     { key: 'weaponType', ask: '武器種' },
   ];
 
+  // -------------------------------------------------------------------------
+  // 絞り込み問題のダミー選出ロジック
+  // -------------------------------------------------------------------------
+  function selectFilterDummies(pool, target, chosen, entityType, rng) {
+    const chosenKeys = new Set(chosen.map(a => a.key));
+    const attrCounts = {};
+    for (const a of chosen) {
+      attrCounts[a.key] = pool.filter(p => String(p[a.key]) === String(target[a.key])).length;
+    }
+
+    const candidates = shuffle(pool.filter(item => item.id !== target.id), rng);
+    const scored = candidates.map(item => {
+      let matchedConds = 0;
+      let rareScore = 0;
+      for (const a of chosen) {
+        if (String(item[a.key]) === String(target[a.key])) {
+          matchedConds++;
+          // 該当人数が絞られた条件ほど少し優先し、より「惜しい」ダミーを出しやすくする
+          rareScore += Math.round(100 / Math.max(1, attrCounts[a.key]));
+        }
+      }
+
+      // 問題条件に含まれていない基本属性の一致で紛らわしさを底上げ
+      let bonus = 0;
+      if (entityType === 'character') {
+        if (!chosenKeys.has('element') && item.element === target.element) bonus += 40;
+        if (!chosenKeys.has('weapon') && item.weapon === target.weapon) bonus += 30;
+        if (!chosenKeys.has('rarity') && item.rarity === target.rarity) bonus += 20;
+        if (!chosenKeys.has('country') && item.country === target.country) bonus += 15;
+      } else {
+        if (!chosenKeys.has('weaponType') && item.weaponType === target.weaponType) bonus += 40;
+        if (!chosenKeys.has('rarity') && item.rarity === target.rarity) bonus += 30;
+        if (!chosenKeys.has('ascensionStat') && item.ascensionStat === target.ascensionStat) bonus += 15;
+      }
+
+      return {
+        item,
+        matchedConds,
+        score: matchedConds * 10000 + rareScore + bonus,
+      };
+    });
+
+    scored.sort((a, b) => b.score - a.score);
+    return scored.slice(0, 3);
+  }
+
   function generateUniqueFilterQuestion(entityType, rng = Math.random, imageBase = '../files') {
     const pool = entityType === 'weapon'
       ? getWeapons().filter(w => w.rarity >= 3)
@@ -258,7 +349,7 @@
     const attrs = entityType === 'weapon' ? WEAPON_CONDITION_ATTRS : CHAR_CONDITION_ATTRS;
     const entityLabel = entityType === 'weapon' ? '武器' : 'キャラクター';
 
-    for (let attempt = 0; attempt < 100; attempt++) {
+    for (let attempt = 0; attempt < 120; attempt++) {
       const target = pickRandom(pool, rng);
       const validAttrs = attrs.filter(a => isValidAttrValue(target[a.key]));
       if (validAttrs.length < 2) continue;
@@ -278,17 +369,13 @@
 
       if (matches.length !== 1) continue;
 
-      const nearMisses = shuffle(
-        pool.filter(item => item.id !== target.id && String(item[chosen[0].key]) === String(target[chosen[0].key])),
-        rng
-      );
-      const others = shuffle(
-        pool.filter(item => item.id !== target.id && String(item[chosen[0].key]) !== String(target[chosen[0].key])),
-        rng
-      );
-      const dummyItems = [...nearMisses, ...others].slice(0, 3);
-      if (dummyItems.length < 3) continue;
+      const top3 = selectFilterDummies(pool, target, chosen, entityType, rng);
+      if (top3.length < 3) continue;
 
+      // 最初の90回は「3つすべてのダミーが少なくとも1つ以上の条件を満たす問題」のみ採用
+      if (attempt < 90 && top3.some(x => x.matchedConds === 0)) continue;
+
+      const dummyItems = top3.map(x => x.item);
       const condText = chosen.map(a => a.format(target[a.key])).join('、かつ ');
       const hintIcons = chosen
         .filter(a => a.iconDir)
@@ -320,6 +407,75 @@
     return null;
   }
 
+  // -------------------------------------------------------------------------
+  // 属性当て問題のダミースコアリングロジック
+  // -------------------------------------------------------------------------
+  function scoreDerivedDummy(target, tplKey, candidateVal, pool, entityType) {
+    const ansVal = String(target[tplKey]);
+    const valStr = String(candidateVal);
+    const holders = pool.filter(x => x.id !== target.id && String(x[tplKey]) === valStr);
+    let score = 0;
+
+    if (entityType === 'character') {
+      if (tplKey === 'localSpecialty' || tplKey === 'talentBook' || tplKey === 'enemyMaterial') {
+        if (holders.some(x => x.country === target.country)) score += 2000;
+        if (holders.some(x => x.talentBook === target.talentBook)) score += 300;
+        if (holders.some(x => x.element === target.element)) score += 50;
+      } else if (tplKey === 'talentBoss') {
+        if (holders.some(x => x.element === target.element)) score += 2000;
+        if (holders.some(x => x.country === target.country)) score += 500;
+        if (holders.some(x => x.rarity === target.rarity)) score += 50;
+      } else if (tplKey === 'talentWeekly') {
+        const weeklyGroup = findGroupFor(WEEKLY_BOSS_GROUPS, ansVal);
+        if (weeklyGroup && weeklyGroup.includes(valStr)) score += 3000;
+        if (holders.some(x => x.country === target.country)) score += 500;
+        if (holders.some(x => x.element === target.element)) score += 50;
+      } else if (tplKey === 'ascensionStat') {
+        // 対象キャラと別の「〇〇元素ダメージ」は明らかに当てはまらないため除外レベルで減点
+        if (ALL_ELEMENT_DMG_SET.has(valStr) && valStr !== ELEMENT_DMG_STATS[target.element]) {
+          return -10000;
+        }
+        if (holders.some(x => x.weapon === target.weapon)) score += 1000;
+        if (holders.some(x => x.element === target.element)) score += 500;
+        if (holders.some(x => x.rarity === target.rarity)) score += 100;
+      } else if (tplKey === 'element') {
+        if (holders.some(x => x.talentBoss === target.talentBoss)) score += 1000;
+        if (holders.some(x => x.country === target.country && x.weapon === target.weapon)) score += 300;
+        if (holders.some(x => x.country === target.country)) score += 100;
+      } else if (tplKey === 'weapon') {
+        if (holders.some(x => x.country === target.country && x.element === target.element)) score += 500;
+        if (holders.some(x => x.country === target.country || x.element === target.element)) score += 100;
+      } else if (tplKey === 'country') {
+        if (holders.some(x => x.element === target.element && x.weapon === target.weapon)) score += 500;
+        if (holders.some(x => x.element === target.element || x.weapon === target.weapon)) score += 100;
+      }
+    } else {
+      // weapon
+      if (tplKey === 'weaponBreakMaterial') {
+        const breakGroup = findGroupFor(WEAPON_BREAK_GROUPS, ansVal);
+        if (breakGroup && breakGroup.includes(valStr)) score += 3000;
+        if (holders.some(x => x.eliteMaterial === target.eliteMaterial)) score += 500;
+        if (holders.some(x => x.enemyMaterial === target.enemyMaterial)) score += 300;
+        if (holders.some(x => x.weaponType === target.weaponType && x.rarity === target.rarity)) score += 50;
+      } else if (tplKey === 'eliteMaterial' || tplKey === 'enemyMaterial') {
+        const breakGroup = findGroupFor(WEAPON_BREAK_GROUPS, target.weaponBreakMaterial) || [target.weaponBreakMaterial];
+        if (holders.some(x => breakGroup.includes(x.weaponBreakMaterial))) score += 2000;
+        if (holders.some(x => x.weaponBreakMaterial === target.weaponBreakMaterial)) score += 500;
+        if (holders.some(x => x.rarity === target.rarity)) score += 100;
+        if (holders.some(x => x.weaponType === target.weaponType)) score += 50;
+      } else if (tplKey === 'ascensionStat') {
+        if (holders.some(x => x.weaponType === target.weaponType)) score += 1000;
+        if (holders.some(x => x.rarity === target.rarity)) score += 500;
+        if (holders.some(x => x.weaponBreakMaterial === target.weaponBreakMaterial)) score += 50;
+      } else if (tplKey === 'weaponType') {
+        if (holders.some(x => x.weaponBreakMaterial === target.weaponBreakMaterial && x.rarity === target.rarity)) score += 500;
+        if (holders.some(x => x.rarity === target.rarity)) score += 100;
+      }
+    }
+
+    return score;
+  }
+
   function generateDerivedQuestion(entityType, rng = Math.random, imageBase = '../files') {
     const pool = entityType === 'weapon'
       ? getWeapons().filter(w => w.rarity >= 3)
@@ -333,11 +489,18 @@
       if (!isValidAttrValue(ansVal)) continue;
 
       const allValues = [...new Set(pool.map(x => x[tpl.key]).filter(isValidAttrValue))];
-      const wrongValues = shuffle(allValues.filter(v => v !== ansVal), rng).slice(0, 3);
-      if (wrongValues.length < 3) continue;
+      const rawCandidates = shuffle(allValues.filter(v => String(v) !== String(ansVal)), rng);
+      if (rawCandidates.length < 3) continue;
 
+      const scoredCandidates = rawCandidates.map(val => ({
+        val,
+        score: scoreDerivedDummy(target, tpl.key, val, pool, entityType),
+      }));
+      scoredCandidates.sort((a, b) => b.score - a.score);
+
+      const wrongValues = scoredCandidates.slice(0, 3).map(c => String(c.val));
       const iconPath = resolveIconUrl(target.iconUrl, imageBase);
-      const choiceDetails = shuffle([String(ansVal), ...wrongValues.map(String)], rng).map(val => ({
+      const choiceDetails = shuffle([String(ansVal), ...wrongValues], rng).map(val => ({
         label: val,
         iconUrl: getAttrIconUrl(tpl.key, val, imageBase),
       }));
@@ -356,7 +519,7 @@
         question: `「${target.name}」の ${tpl.ask} はどれ？`,
         answer: String(ansVal),
         acceptAnswers: ATTR_READINGS[ansVal] || [],
-        dummyChoices: wrongValues.map(String),
+        dummyChoices: wrongValues,
         choices: choiceDetails.map(c => c.label),
         choiceDetails,
         hintIcons: iconPath ? [{ label: target.name, url: iconPath }] : [],
