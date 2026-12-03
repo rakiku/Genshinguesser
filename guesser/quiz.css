@@ -78,7 +78,11 @@
   margin-top: .5rem;
 }
 
-.quiz-start-btn:hover { opacity: .92; }
+.quiz-start-btn:hover:not(:disabled) { opacity: .92; }
+.quiz-start-btn:disabled {
+  opacity: .5;
+  cursor: not-allowed;
+}
 
 /* ---- プレイヘッダー情報 ---- */
 .quiz-hud {
@@ -149,6 +153,25 @@
   color: #fff;
 }
 
+.quiz-text-choices {
+  margin-top: .85rem;
+  padding-top: .75rem;
+  border-top: 1px dashed var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: .35rem;
+  font-size: .9rem;
+  color: #d0d7de;
+  text-align: left;
+}
+
+.quiz-text-choice-item {
+  background: rgba(255, 255, 255, 0.04);
+  padding: .35rem .65rem;
+  border-radius: 6px;
+  line-height: 1.45;
+}
+
 /* ---- 4択（イージー） ---- */
 .quiz-choices-grid {
   display: grid;
@@ -158,20 +181,6 @@
 
 @media (max-width: 480px) {
   .quiz-choices-grid { grid-template-columns: 1fr; }
-}
-
- {
-  padding: .85rem .9rem;
-  border: 1.5px solid var(--border);
-  border-radius: 10px;
-  background: var(--surface2);
-  color: var(--text);
-  font-family: var(--font);
-  font-size: .95rem;
-  font-weight: 700;
-  cursor: pointer;
-  transition: all .15s;
-  text-align: center;
 }
 
 .quiz-choice-btn {
@@ -191,6 +200,22 @@
   transition: all .15s;
   text-align: left;
   min-height: 58px;
+}
+
+.quiz-choice-btn:hover:not(:disabled) {
+  border-color: var(--accent);
+}
+
+.quiz-choice-btn.is-correct {
+  background: var(--green-bg);
+  border-color: var(--green);
+  color: #56d364;
+}
+
+.quiz-choice-btn.is-wrong {
+  background: #2d1515;
+  border-color: var(--error);
+  color: #ff9c9c;
 }
 
 .quiz-choice-btn.has-icon {
@@ -370,4 +395,304 @@
   display: flex;
   gap: .4rem;
   margin-top: .45rem;
+}
+
+/* =========================================================
+   対抗早押しクイズ（オンライン）
+   ========================================================= */
+
+.quiz-top-switcher {
+  display: flex;
+  gap: .5rem;
+  margin-bottom: 1rem;
+}
+
+.qv-notice {
+  padding: .65rem .9rem;
+  border-radius: 10px;
+  font-size: .86rem;
+  margin-bottom: .8rem;
+  background: #2d1515;
+  border: 1px solid var(--error);
+  color: #ffd0cd;
+}
+
+.qv-entry-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: .75rem;
+  margin-top: .75rem;
+}
+@media (max-width: 520px) {
+  .qv-entry-grid { grid-template-columns: 1fr; }
+}
+
+.qv-entry-box {
+  background: var(--surface2);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: .9rem;
+  display: flex;
+  flex-direction: column;
+  gap: .55rem;
+}
+
+.qv-lobby-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: .5rem;
+  flex-wrap: wrap;
+  margin-bottom: .85rem;
+}
+
+.qv-code-badge {
+  font-size: 1.2rem;
+  font-weight: 700;
+  letter-spacing: .2em;
+  color: var(--accent);
+  background: var(--surface2);
+  padding: .25rem .65rem;
+  border-radius: 8px;
+  border: 1px solid var(--accent-dim);
+}
+
+.qv-rules-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(185px, 1fr));
+  gap: .65rem;
+  background: var(--surface2);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: .85rem;
+  margin-bottom: .9rem;
+}
+
+.qv-rule-item {
+  display: flex;
+  flex-direction: column;
+  gap: .25rem;
+  font-size: .78rem;
+  color: #c9d1d9;
+  font-weight: 700;
+}
+
+.qv-rule-item select,
+.qv-rule-item input {
+  padding: .42rem .55rem;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: #0d1117;
+  color: #fff;
+  font-family: var(--font);
+  font-size: .88rem;
+}
+
+.qv-rule-item select:disabled,
+.qv-rule-item input:disabled {
+  opacity: .7;
+  cursor: not-allowed;
+}
+
+.qv-teams-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: .65rem;
+  margin-bottom: .9rem;
+}
+
+.qv-team-card {
+  border: 1.5px solid var(--border);
+  border-radius: 10px;
+  padding: .75rem;
+  display: flex;
+  flex-direction: column;
+  gap: .55rem;
+}
+
+.qv-team-card.is-mine {
+  box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.28);
+}
+
+.qv-spectator-card {
+  background: rgba(255, 255, 255, 0.03);
+  border-style: dashed;
+}
+
+.qv-team-header {
+  display: flex;
+  align-items: center;
+  gap: .4rem;
+}
+
+.qv-team-dot {
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.qv-team-name-input {
+  flex: 1;
+  min-width: 0;
+  padding: .28rem .45rem;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: rgba(13, 17, 23, 0.75);
+  color: #fff;
+  font-size: .85rem;
+  font-weight: 700;
+}
+
+.qv-mini-btn {
+  padding: .25rem .5rem;
+  font-size: .74rem;
+  white-space: nowrap;
+}
+
+.qv-member-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .35rem;
+  min-height: 28px;
+}
+
+.qv-member-chip {
+  font-size: .78rem;
+  padding: .2rem .5rem;
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.35);
+  border: 1px solid var(--border);
+}
+
+.qv-member-chip.self {
+  border-color: var(--accent);
+  color: #fff;
+  font-weight: 700;
+}
+
+.qv-empty-seat {
+  font-size: .76rem;
+  color: #9aa5b1;
+}
+
+.qv-join-team-btn {
+  width: 100%;
+  margin-top: auto;
+}
+
+.qv-scoreboard {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
+  gap: .45rem;
+  margin-bottom: .85rem;
+}
+
+.qv-score-pill {
+  border: 1.5px solid var(--border);
+  border-radius: 8px;
+  padding: .45rem .65rem;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: .84rem;
+}
+
+.qv-score-pill.buzzing {
+  box-shadow: 0 0 0 2px #ffd700;
+}
+
+.qv-score-pill.locked {
+  opacity: .55;
+}
+
+.qv-score-pill.out {
+  opacity: .4;
+}
+
+.qv-buzz-btn {
+  width: 100%;
+  padding: 1.15rem;
+  border: none;
+  border-radius: 14px;
+  background: linear-gradient(135deg, #f85149, #c93b34);
+  color: #fff;
+  font-size: 1.25rem;
+  font-weight: 700;
+  font-family: var(--font);
+  cursor: pointer;
+  box-shadow: 0 6px 18px rgba(248, 81, 73, 0.35);
+  transition: transform .1s, opacity .15s;
+}
+
+.qv-buzz-btn:active:not(:disabled) {
+  transform: scale(0.98);
+}
+
+.qv-buzz-btn:disabled {
+  background: #30363d;
+  color: #8b949e;
+  box-shadow: none;
+  cursor: not-allowed;
+}
+
+.qv-ready-btn {
+  width: 100%;
+  padding: 1.1rem;
+  border: none;
+  border-radius: 14px;
+  background: linear-gradient(135deg, #2ea043, #1f7a31);
+  color: #fff;
+  font-size: 1.2rem;
+  font-weight: 700;
+  font-family: var(--font);
+  cursor: pointer;
+}
+
+.qv-wait-msg {
+  text-align: center;
+  padding: 1rem;
+  border-radius: 10px;
+  background: var(--surface2);
+  border: 1px solid var(--border);
+  font-weight: 700;
+  color: #e6edf3;
+}
+
+.qv-result-team-card {
+  background: var(--surface2);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: .8rem;
+  margin-bottom: .6rem;
+}
+
+.qv-result-team-head {
+  display: flex;
+  justify-content: space-between;
+  font-size: 1rem;
+  margin-bottom: .45rem;
+  padding-bottom: .35rem;
+  border-bottom: 1px solid var(--border);
+}
+
+.qv-result-members {
+  display: flex;
+  flex-direction: column;
+  gap: .3rem;
+}
+
+.qv-result-member-row {
+  display: flex;
+  justify-content: space-between;
+  font-size: .85rem;
+  color: #d0d7de;
+}
+
+.qv-stamp-timeline {
+  display: flex;
+  flex-direction: column;
+  gap: .4rem;
+  max-height: 150px;
+  overflow-y: auto;
 }
