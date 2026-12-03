@@ -80,6 +80,17 @@
     return Math.round(n * 100) / 100;
   }
 
+  function detectChoiceQuestion(q) {
+    if (!q) return false;
+    const text = String(q.question || '');
+    return Boolean(
+      q.kind === 'variety' && (
+        q.forceChoice ||
+        /^次のうち|次の.*うち|間違っているのは|正しいのは/.test(text)
+      )
+    );
+  }
+
   class QuizRoomManager {
     constructor(options = {}) {
       this.rooms = new Map();
@@ -108,8 +119,8 @@
       const room = {
         code: this.generateRoomCode(),
         rules: normalizedRules,
-        status: 'lobby', // 'lobby' | 'playing' | 'finished'
-        phase: 'lobby',  // 'lobby' | 'buzzing' | 'answering_ready' | 'answering_choices' | 'round_result' | 'finished'
+        status: 'lobby',
+        phase: 'lobby',
         teams,
         players: [host],
         hostKey: host.key,
@@ -378,6 +389,8 @@
       const q = this.questionGenerator(room.rules, room.usedQuestionKeys);
       if (!q) throw new Error('問題の生成に失敗しました。');
       if (q.uniqueKey) room.usedQuestionKeys.add(q.uniqueKey);
+
+      q.isChoiceQuestion = detectChoiceQuestion(q);
 
       const text = String(q.question || '');
       const charsPerSec = text.length > 70
@@ -709,7 +722,6 @@
       room.stamps.push(entry);
       room.stamps = room.stamps.slice(-25);
       room.updatedAt = this.now();
-      room.lastAction = { id: this.nextEventId(), type: 'stamp_sent', at: this.now(), entry };
       return { room, entry };
     }
 
@@ -717,9 +729,21 @@
       const room = typeof codeOrRoom === 'string' ? this.requireRoom(codeOrRoom) : codeOrRoom;
       const now = this.now();
       const viewer = room.players.find(p => p.key === viewerPlayerKey) || null;
+      const isSpectator = viewer ? viewer.teamIndex === -1 : false;
       const isAnsweringPhase = room.phase === 'answering_ready' || room.phase === 'answering_choices';
       const isAnsweringSelf = room.phase === 'answering_choices' && room.buzzPlayerKey === viewerPlayerKey;
-      const hideQuestionNow = Boolean(room.rules.hideQuestionOnBuzz && isAnsweringPhase);
+      const isChoiceQuestion = Boolean(room.currentQuestion && room.currentQuestion.isChoiceQuestion);
+
+      // 観戦者 および 「次のうち〜」等の選択問題では、早押し後も問題文を隠さない
+      const hideQuestionNow = Boolean(
+        room.rules.hideQuestionOnBuzz && isAnsweringPhase && !isSpectator && !isChoiceQuestion
+      );
+
+      // 選択肢を渡す対象：解答者本人、観戦者（解答フェイズ）、または選択問題出題中
+      const canReceiveChoices =
+        isAnsweringSelf ||
+        (isSpectator && isAnsweringPhase) ||
+        (isChoiceQuestion && (room.phase === 'buzzing' || isAnsweringPhase));
 
       let publicQuestion = null;
       if (room.currentQuestion && room.status === 'playing') {
@@ -727,6 +751,7 @@
         publicQuestion = {
           question: hideQuestionNow ? '' : q.question,
           hiddenByRule: hideQuestionNow,
+          isChoiceQuestion,
           totalChars: String(q.question || '').length,
           revealBaseCount: room.revealBaseCount,
           revealCharsPerSec: room.revealCharsPerSec,
@@ -734,8 +759,8 @@
             ? Math.max(0, now - (room.revealSegmentStartedAt || now))
             : 0,
           hintIcons: hideQuestionNow ? [] : (q.hintIcons || []),
-          choices: isAnsweringSelf ? [...(q.choices || [])] : [],
-          choiceDetails: isAnsweringSelf ? (q.choiceDetails || []).map(c => ({ ...c })) : [],
+          choices: canReceiveChoices ? [...(q.choices || [])] : [],
+          choiceDetails: canReceiveChoices ? (q.choiceDetails || []).map(c => ({ ...c })) : [],
         };
       }
 
