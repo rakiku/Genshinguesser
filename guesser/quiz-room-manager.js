@@ -1,4 +1,3 @@
-```javascript
 (function (root, factory) {
   if (typeof module !== 'undefined' && module.exports) {
     module.exports = factory();
@@ -15,12 +14,12 @@
   const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 
   const DEFAULT_QUIZ_RULES = Object.freeze({
-    teamCount: 2,             // 2〜6
-    kind: 'all',              // 'all' | 'data_mix' | 'data_char' | 'data_weapon' | 'variety'
-    questionCount: 10,        // 自由入力 (1〜100)
-    displayMode: 'typewriter',// 'typewriter' | 'instant'
-    hideQuestionOnBuzz: true, // true (見えなくなる) | false (見える)
-    missPenalty: 0,           // 自由記入 (0以上)
+    teamCount: 2,              // 2〜6
+    kind: 'all',               // 'all' | 'data_mix' | 'data_char' | 'data_weapon' | 'variety'
+    questionCount: 10,         // 自由入力 (1〜100)
+    displayMode: 'typewriter', // 'typewriter' | 'instant'
+    hideQuestionOnBuzz: true,  // true (見えなくなる) | false (見える)
+    missPenalty: 0,            // 自由記入 (0以上)
   });
 
   const QUIZ_TEAM_COLORS = Object.freeze([
@@ -40,11 +39,11 @@
     '👑 GG!',
   ]);
 
-  const NO_BUZZ_LIMIT_MS = 20000;   // 誰も押さない場合 20秒でタイムアップ
+  const NO_BUZZ_LIMIT_MS = 20000;     // 誰も押さない場合 20秒でタイムアップ
   const ROUND_BUZZ_BUDGET_MS = 30000; // 1問の早押し受付累積予算 30秒
-  const ANSWER_READY_MS = 3000;     // 早押し → 「答える」自動移行 3秒
-  const ANSWER_CHOICE_MS = 7000;    // 選択肢表示 → タイムアップ 7秒
-  const ROUND_RESULT_MS = 4500;     // 問題結果表示 4.5秒
+  const ANSWER_READY_MS = 3000;       // 早押し → 「答える」自動移行 3秒
+  const ANSWER_CHOICE_MS = 7000;      // 選択肢表示 → タイムアップ 7秒
+  const ROUND_RESULT_MS = 4500;       // 問題結果表示 4.5秒
 
   function generateUUID() {
     if (typeof crypto !== 'undefined' && crypto.randomUUID) {
@@ -75,6 +74,10 @@
       [copy[i], copy[j]] = [copy[j], copy[i]];
     }
     return copy;
+  }
+
+  function roundScore(n) {
+    return Math.round(n * 100) / 100;
   }
 
   class QuizRoomManager {
@@ -149,7 +152,6 @@
     joinRoom({ code, playerName, playerKey }) {
       const room = this.requireRoom(code);
 
-      // 再接続チェック
       if (playerKey) {
         const existing = room.players.find(p => p.key === playerKey);
         if (existing) {
@@ -165,7 +167,6 @@
         throw new Error('現在ゲーム進行中のため参加できません。終了後に再度お試しください。');
       }
 
-      // 最も人数の少ない有効チームに自動配置
       const activeTeamCount = room.rules.teamCount;
       const counts = Array.from({ length: activeTeamCount }, (_, idx) => ({
         idx,
@@ -203,7 +204,6 @@
         room.players.splice(idx, 1);
       } else {
         player.connected = false;
-        // 解答中に退出した場合はミス扱いで進行を止めない
         if (room.status === 'playing' && room.buzzPlayerKey === player.key) {
           this.handleMissOrTimeout(room, player, 'left');
         }
@@ -281,7 +281,6 @@
 
       room.rules = this.normalizeRules({ ...room.rules, ...rules });
 
-      // チーム数が減った場合、溢れたチームにいたプレイヤーを最小人数のチームへ自動移動
       const maxTeam = room.rules.teamCount;
       room.players.forEach(p => {
         if (p.teamIndex >= maxTeam) {
@@ -357,7 +356,6 @@
       const player = this.requirePlayer(room, playerKey);
       if (!player.isHost) throw new Error('ロビーへ戻せるのはホストのみです。');
 
-      // 切断済みのゲストを整理
       room.players = room.players.filter(p => p.isHost || p.connected);
       room.status = 'lobby';
       room.phase = 'lobby';
@@ -525,12 +523,10 @@
       }
       player.missCount += 1;
 
-      // 別のチームが誤答するまでこのチームはお手付き（直前に誤答した1チームがお手付きになる）
       room.lockedTeamIndex = player.teamIndex;
       room.buzzPlayerKey = null;
       room.buzzTeamIndex = null;
 
-      // 受付時間予算が尽きている場合はこの問題を終了
       if (room.roundBuzzBudgetMs <= 300) {
         this.completeRound(room, {
           winnerPlayerKey: null,
@@ -538,9 +534,6 @@
           winnerTeamIndex: null,
           buzzTimeSec: null,
           reason: 'budget_exhausted',
-          lastMissTeamIndex: player.teamIndex,
-          lastMissPlayerName: player.name,
-          lastMissReason: missReason,
         });
         return;
       }
@@ -607,7 +600,6 @@
         ? [...room.suddenDeathTeamIndices]
         : Array.from({ length: room.rules.teamCount }, (_, i) => i);
 
-      // 規定問題数を終えたか、すでにサドンデス中なら勝敗判定
       if (room.roundNumber >= room.rules.questionCount) {
         const maxScore = Math.max(...eligibleIndices.map(i => room.teams[i].score));
         const topTeams = eligibleIndices.filter(i => room.teams[i].score === maxScore);
@@ -617,7 +609,6 @@
           return room;
         }
 
-        // 同点トップ → サドンデス突入（または継続）
         room.isSuddenDeath = true;
         room.suddenDeathTeamIndices = topTeams;
         this.startNextRound(room, 'sudden_death_started');
@@ -661,7 +652,6 @@
         return { changed: false, timerChanged, remainingSeconds, room };
       }
 
-      // フェーズ別タイムアウト処理
       if (room.phase === 'buzzing') {
         const segElapsedMs = Math.max(0, now - (room.buzzSegmentStartedAt || now));
         room.roundBuzzElapsedMs += segElapsedMs;
@@ -677,7 +667,11 @@
       }
 
       if (room.phase === 'answering_ready') {
-        this.confirmAnswerReady({ code: room.code, playerKey: room.buzzPlayerKey });
+        if (room.buzzPlayerKey) {
+          this.confirmAnswerReady({ code: room.code, playerKey: room.buzzPlayerKey });
+        } else {
+          this.completeRound(room, { reason: 'timeout' });
+        }
         return { changed: true, timerChanged: true, remainingSeconds: this.getRemainingSeconds(room), room };
       }
 
@@ -740,7 +734,6 @@
             ? Math.max(0, now - (room.revealSegmentStartedAt || now))
             : 0,
           hintIcons: hideQuestionNow ? [] : (q.hintIcons || []),
-          // 選択肢は「解答フェイズ中の本人」にだけ送信する（他チームには一切漏らさない）
           choices: isAnsweringSelf ? [...(q.choices || [])] : [],
           choiceDetails: isAnsweringSelf ? (q.choiceDetails || []).map(c => ({ ...c })) : [],
         };
@@ -864,10 +857,6 @@
     }
   }
 
-  function roundScore(n) {
-    return Math.round(n * 100) / 100;
-  }
-
   return {
     QuizRoomManager,
     ALLOWED_QUIZ_STAMPS,
@@ -875,4 +864,3 @@
     QUIZ_TEAM_COLORS,
   };
 });
-```
