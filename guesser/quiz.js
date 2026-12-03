@@ -372,6 +372,7 @@ function renderQuestionCard() {
     setTimeout(() => input.focus(), 50);
   }
 }
+
 // ---------------------------------------------------------------------------
 // プレイ画面イベント（入力・サジェスト・次へ）
 // ---------------------------------------------------------------------------
@@ -527,6 +528,7 @@ function submitAnswer(value, clickedBtn = null) {
   nextBtn.textContent = shouldEndSession() ? '結果を見る →' : '次の問題へ →';
   nextBtn.classList.remove('hidden');
 }
+
 function shouldEndSession() {
   if (quizRule === 'ten' && questionNumber >= 10) return true;
   if (quizRule === 'challenge' && challengeLives <= 0) return true;
@@ -737,3 +739,6 @@ function escapeHtml(str) {
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;');
 }
+
+// 対抗早押しクイズ側へロード済みバラエティ問題を共有
+window.getQuizVarietyQuestions = () => varietyQuestions;
