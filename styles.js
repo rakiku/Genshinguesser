@@ -31,8 +31,8 @@ document.addEventListener('DOMContentLoaded', () => {
   bindModeButtons();
   bindModalButtons();
   bindAdminTrigger();
+  initHomeDailyQuiz();
 });
-
 // ---------------------------------------------------------------------------
 // Genre selection
 // ---------------------------------------------------------------------------
