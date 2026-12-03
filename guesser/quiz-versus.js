@@ -104,14 +104,16 @@
       if (nInput) nInput.value = savedName;
     }
 
-    const params = new URLSearchParams(location.search);
+     const params = new URLSearchParams(location.search);
     const roomParam = params.get('room');
-    if (roomParam) {
+    if (roomParam || params.get('mode') === 'versus') {
       switchTopMode('versus');
-      const codeEl = document.getElementById('qvJoinCodeInput');
-      if (codeEl) codeEl.value = roomParam.trim().toUpperCase();
+      if (roomParam) {
+        const codeEl = document.getElementById('qvJoinCodeInput');
+        if (codeEl) codeEl.value = roomParam.trim().toUpperCase();
+      }
     }
-
+    
     window.addEventListener('beforeunload', () => {
       window.QuizMultiplayer.leaveRoom();
     });
