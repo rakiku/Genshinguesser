@@ -504,6 +504,8 @@ body {
 /* ---- QUIZ MODE BUTTONS & HOME DAILY QUIZ ---- */
 .dataquiz-btn    { background: linear-gradient(135deg, #2d8a8a, #1d6464); }
 .varietyquiz-btn { background: linear-gradient(135deg, #c95b8b, #993864); }
+.hurryquiz-btn { background: linear-gradient(135deg, #d9534f, #a93226); }
+
 
 .daily-quiz-section {
   margin-bottom: 2rem;
