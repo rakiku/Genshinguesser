@@ -1,4 +1,3 @@
-t
 (function (root, factory) {
   if (typeof module !== 'undefined' && module.exports) {
     module.exports = factory();
@@ -195,7 +194,7 @@ t
       const activeTeamCount = room.rules.teamCount;
       const counts = Array.from({ length: activeTeamCount }, (_, idx) => ({
         idx,
-        count: room.players.filter(p => p.teamIndex === idx).length,
+        count: room.players.filter(p => p.teamIndex === idx && p.connected).length,
       }));
       counts.sort((a, b) => a.count - b.count || a.idx - b.idx);
       const assignedTeam = counts[0].idx;
@@ -256,6 +255,42 @@ t
       return room;
     }
 
+    kickPlayer({ code, playerKey, targetPlayerId }) {
+      const room = this.requireRoom(code);
+      const host = this.requirePlayer(room, playerKey);
+      if (!host.isHost) throw new Error('プレイヤーをキックできるのはホストのみです。');
+
+      const idx = room.players.findIndex(p => p.id === targetPlayerId);
+      if (idx < 0) throw new Error('対象のプレイヤーが見つかりません。');
+      const target = room.players[idx];
+      if (target.key === host.key) throw new Error('自分自身はキックできません。');
+
+      // 解答中のプレイヤーがキックされた場合はペナルティ無しで早押し受付へ戻す
+      if (room.status === 'playing' && room.buzzPlayerKey === target.key) {
+        const now = this.now();
+        room.buzzPlayerKey = null;
+        room.buzzTeamIndex = null;
+        room.buzzPhaseId = (room.buzzPhaseId || 1) + 1;
+        room.currentPhaseWinnerTimeSec = null;
+        room.currentPhaseFirstBuzzAt = null;
+        room.phase = 'buzzing';
+        room.buzzSegmentStartedAt = now;
+        room.revealSegmentStartedAt = now;
+        room.phaseEndsAt = now + Math.min(NO_BUZZ_LIMIT_MS, room.roundBuzzBudgetMs);
+        room.lastTimerSecond = null;
+      }
+
+      room.players.splice(idx, 1);
+      room.updatedAt = this.now();
+      room.lastAction = {
+        id: this.nextEventId(),
+        type: 'player_kicked',
+        at: this.now(),
+        targetName: target.name,
+      };
+      return { room, kickedPlayerKey: target.key, kickedPlayerName: target.name };
+    }
+
     pickNextHost(room, excludeKey) {
       const candidates = room.players.filter(p => p.key !== excludeKey && p.connected);
       if (candidates.length === 0) return null;
@@ -274,7 +309,7 @@ t
       if (!currentHost.isHost) throw new Error('ホスト権限を譲れるのは現在のホストのみです。');
 
       const target = room.players.find(p => p.id === targetPlayerId && p.connected);
-      if (!target) throw new Error('譲渡先のプレイヤーが見つかりません。');
+      if (!target) throw new Error('譲渡先のプレイヤーが見つかりません（接続中のプレイヤーを選択してください）。');
       if (target.key === currentHost.key) throw new Error('自分自身には譲渡できません。');
 
       currentHost.isHost = false;
@@ -482,7 +517,7 @@ t
         if (p.teamIndex >= maxTeam) {
           const counts = Array.from({ length: maxTeam }, (_, idx) => ({
             idx,
-            count: room.players.filter(m => m.teamIndex === idx).length,
+            count: room.players.filter(m => m.teamIndex === idx && m.connected).length,
           }));
           counts.sort((a, b) => a.count - b.count || a.idx - b.idx);
           p.teamIndex = counts[0].idx;
@@ -500,7 +535,7 @@ t
       if (!player.isHost) throw new Error('シャッフルできるのはホストのみです。');
       if (room.status !== 'lobby') throw new Error('ロビー待機中のみシャッフルできます。');
 
-      const participants = room.players.filter(p => p.teamIndex >= 0);
+      const participants = room.players.filter(p => p.teamIndex >= 0 && p.connected);
       if (participants.length < room.rules.teamCount) {
         throw new Error(`チーム分けには観戦以外の参加者が最低${room.rules.teamCount}人必要です。`);
       }
@@ -662,7 +697,6 @@ t
 
       const now = this.now();
 
-      // 1番乗りで早押し権を獲得
       if (room.phase === 'buzzing') {
         const segElapsedMs = Math.max(0, now - (room.buzzSegmentStartedAt || now));
         room.roundBuzzElapsedMs += segElapsedMs;
@@ -704,7 +738,6 @@ t
         return room;
       }
 
-      // 2番手以降の押し負けタイム計測（解答準備中・解答中）
       if (room.phase === 'answering_ready' || room.phase === 'answering_choices') {
         if (player.teamIndex === room.buzzTeamIndex) {
           return room;
@@ -1112,7 +1145,7 @@ t
         handicapScore: t.handicapScore || 0,
         handicapLife: t.handicapLife || 0,
         scoreMultiplier: t.scoreMultiplier || 1,
-        memberCount: room.players.filter(p => p.teamIndex === t.index).length,
+        memberCount: room.players.filter(p => p.teamIndex === t.index && p.connected).length,
       }));
 
       const buzzPlayer = room.players.find(p => p.key === room.buzzPlayerKey) || null;
@@ -1246,4 +1279,3 @@ t
     QUIZ_TEAM_COLORS,
   };
 });
-
