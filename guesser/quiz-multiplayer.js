@@ -1,3 +1,4 @@
+
 (function (root) {
   const PEER_PREFIX = 'genshin-quiz-p2p-';
   const PEERJS_CDN_URL = 'https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js';
@@ -18,6 +19,7 @@
   let _latestGuestSnap = null;
   let _migrationBackup = null;
   let _isMigrating = false;
+  let _kickedByHost = false;
 
   function buildPeerId(roomCode, epoch = 1) {
     const base = PEER_PREFIX + String(roomCode || '').trim().toLowerCase();
@@ -262,6 +264,11 @@
         _latestGuestSnap = payload;
         if (_session && payload?.epoch) _session.epoch = payload.epoch;
         if (_handlers.onRoomState) _handlers.onRoomState(payload);
+      } else if (event === 'room:kicked') {
+        _kickedByHost = true;
+        const code = _session?.roomCode;
+        disconnect();
+        if (_handlers.onKicked) _handlers.onKicked({ ...(payload || {}), roomCode: code });
       } else if (event === 'quiz:migration_backup') {
         _migrationBackup = payload;
       } else if (event === 'quiz:host_migrate') {
@@ -369,7 +376,7 @@
   }
 
   function handleUnexpectedHostClose() {
-    if (_isMigrating || !_session || _isHost) return;
+    if (_isMigrating || _kickedByHost || !_session || _isHost) return;
     const snap = _latestGuestSnap;
     const nextEpoch = (snap?.epoch || _session.epoch || 1) + 1;
     const myId = snap?.self?.id;
@@ -390,6 +397,7 @@
     await ensureReady();
     disconnect();
 
+    _kickedByHost = false;
     _isHost = true;
     _hostCallbacks = { questionGenerator, answerChecker };
     _manager = new window.QuizRoomManager({ questionGenerator, answerChecker });
@@ -433,7 +441,7 @@
     });
   }
 
-  async function joinRoom({ code, playerName, playerKey, epoch = 1 }) {
+  async function joinRoom({ code, playerName, playerKey, epoch = null }) {
     await ensureReady();
     const keepCallbacks = { ..._hostCallbacks };
     const keepBackup = _migrationBackup;
@@ -441,6 +449,7 @@
     const wasMigrating = _isMigrating;
 
     disconnect(true);
+    _kickedByHost = false;
     _hostCallbacks = keepCallbacks;
     _migrationBackup = wasMigrating ? keepBackup : null;
     _latestGuestSnap = wasMigrating ? keepLatestSnap : null;
@@ -449,10 +458,17 @@
     _isHost = false;
     _manager = null;
     const roomCode = String(code || '').trim().toUpperCase();
-    const targetPeerId = buildPeerId(roomCode, epoch);
+    const explicitEpoch = epoch ? Number(epoch) : null;
+    // コード手打ち時はホスト交代後の e2〜e10 も自動探索する
+    const epochsToTry = explicitEpoch ? [explicitEpoch] : [1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
 
     return new Promise((resolve, reject) => {
       let settled = false;
+      let tryIdx = 0;
+      let activeAttemptTimer = null;
+      let activeConn = null;
+      let currentAttemptToken = 0;
+
       _peer = new window.Peer(null, {
         debug: 1,
         config: {
@@ -464,23 +480,61 @@
         },
       });
 
-      _peer.on('open', () => {
-        const conn = _peer.connect(targetPeerId, { reliable: true });
-        _hostConn = conn;
+      const failAndCleanup = msg => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(activeAttemptTimer);
+        disconnect(true);
+        reject(new Error(msg));
+      };
 
-        const timeoutId = setTimeout(() => {
-          if (!settled) {
-            settled = true;
-            disconnect(true);
-            reject(new Error('ルームが見つかりません。コードとホストの接続状態を確認してください。'));
-          }
-        }, 9000);
+      const advanceFromAttempt = token => {
+        if (settled || token !== currentAttemptToken) return;
+        currentAttemptToken++;
+        clearTimeout(activeAttemptTimer);
+        tryNextEpoch();
+      };
+
+      const tryNextEpoch = () => {
+        if (settled) return;
+        if (tryIdx >= epochsToTry.length) {
+          failAndCleanup('ルームが見つかりません。コードが違うか、ホストが終了した可能性があります。');
+          return;
+        }
+        const currentEpoch = epochsToTry[tryIdx++];
+        const targetPeerId = buildPeerId(roomCode, currentEpoch);
+        const myToken = ++currentAttemptToken;
+
+        if (activeConn) {
+          try { activeConn.close(); } catch (e) { /* noop */ }
+          activeConn = null;
+        }
+        clearTimeout(activeAttemptTimer);
+
+        const conn = _peer.connect(targetPeerId, { reliable: true });
+        activeConn = conn;
+
+        const waitMs = explicitEpoch ? 9000 : 4000;
+        activeAttemptTimer = setTimeout(() => {
+          advanceFromAttempt(myToken);
+        }, waitMs);
 
         conn.on('open', () => {
+          if (settled || myToken !== currentAttemptToken) {
+            try { conn.close(); } catch (e) { /* noop */ }
+            return;
+          }
+          clearTimeout(activeAttemptTimer);
+          _hostConn = conn;
+
           const reqId = _reqIdCounter++;
+          const joinAckTimer = setTimeout(() => {
+            if (!settled) failAndCleanup('ホストからの応答がタイムアウトしました。');
+          }, 8000);
+
           _pendingAcks.set(reqId, {
             resolve: res => {
-              clearTimeout(timeoutId);
+              clearTimeout(joinAckTimer);
               if (!settled) {
                 settled = true;
                 _session = {
@@ -488,7 +542,7 @@
                   playerKey: res.playerKey,
                   isHost: false,
                   playerName,
-                  epoch: res.snapshot?.epoch || epoch,
+                  epoch: res.snapshot?.epoch || currentEpoch,
                 };
                 _latestGuestSnap = res.snapshot;
                 if (_handlers.onRoomState) _handlers.onRoomState(res.snapshot);
@@ -496,14 +550,11 @@
               }
             },
             reject: err => {
-              clearTimeout(timeoutId);
-              if (!settled) {
-                settled = true;
-                disconnect(true);
-                reject(err);
-              }
+              clearTimeout(joinAckTimer);
+              failAndCleanup(err.message || '参加できませんでした。');
             },
           });
+
           conn.send({
             type: 'room:join',
             reqId,
@@ -511,30 +562,37 @@
           });
         });
 
-        conn.on('data', data => handleGuestIncoming(data));
-        conn.on('close', () => {
-          if (settled) handleUnexpectedHostClose();
+        conn.on('data', data => {
+          if (conn === _hostConn) handleGuestIncoming(data);
         });
+
+        conn.on('close', () => {
+          if (settled && conn === _hostConn) {
+            handleUnexpectedHostClose();
+          } else {
+            advanceFromAttempt(myToken);
+          }
+        });
+
         conn.on('error', err => {
           if (!settled) {
-            settled = true;
-            clearTimeout(timeoutId);
-            disconnect(true);
-            reject(new Error('ホストへの接続に失敗しました: ' + (err.message || err.type)));
-          } else if (_handlers.onError) {
+            advanceFromAttempt(myToken);
+          } else if (conn === _hostConn && _handlers.onError) {
             _handlers.onError(err);
           }
         });
+      };
+
+      _peer.on('open', () => {
+        tryNextEpoch();
       });
 
       _peer.on('error', err => {
         if (!settled) {
-          settled = true;
-          disconnect(true);
           if (err && err.type === 'peer-unavailable') {
-            reject(new Error('ルームが見つかりません。コードが違うか、ホストが終了した可能性があります。'));
+            advanceFromAttempt(currentAttemptToken);
           } else {
-            reject(new Error('P2P通信エラー: ' + (err.message || err.type)));
+            failAndCleanup('P2P通信エラー: ' + (err.message || err.type));
           }
         } else if (_handlers.onError) {
           _handlers.onError(err);
@@ -571,6 +629,30 @@
     return { ok: true };
   }
 
+  function executeKick(targetPlayerId) {
+    const code = _session.roomCode;
+    const key = _session.playerKey;
+    const res = _manager.kickPlayer({ code, playerKey: key, targetPlayerId });
+    const targetConn = _guestConns.get(res.kickedPlayerKey);
+    if (targetConn) {
+      _guestConns.delete(res.kickedPlayerKey);
+      if (targetConn.open) {
+        try {
+          targetConn.send({
+            type: 'event',
+            event: 'room:kicked',
+            payload: { reason: 'ホストによりルームから退出させられました。' },
+          });
+        } catch (e) { /* noop */ }
+        setTimeout(() => {
+          try { targetConn.close(); } catch (e) { /* noop */ }
+        }, 80);
+      }
+    }
+    broadcastState();
+    return { ok: true, kickedPlayerName: res.kickedPlayerName };
+  }
+
   function sendAction(type, payload = {}) {
     if (_isHost) {
       if (!_manager || !_session) return Promise.reject(new Error('ルームが存在しません。'));
@@ -590,6 +672,8 @@
           _manager.updateRules({ code, playerKey: key, rules: payload.rules });
         } else if (type === 'teams:shuffle') {
           _manager.shuffleTeams({ code, playerKey: key });
+        } else if (type === 'player:kick') {
+          return Promise.resolve(executeKick(payload.targetPlayerId));
         } else if (type === 'host:transfer') {
           return initiateHostTransfer(payload.targetPlayerId, true);
         } else if (type === 'game:start') {
@@ -718,6 +802,7 @@
     moveTeam: targetTeamIndex => sendAction('team:move', { targetTeamIndex }),
     updateRules: rules => sendAction('rules:update', { rules }),
     shuffleTeams: () => sendAction('teams:shuffle'),
+    kickPlayer: targetPlayerId => sendAction('player:kick', { targetPlayerId }),
     transferHost: targetPlayerId => sendAction('host:transfer', { targetPlayerId }),
     startGame: () => sendAction('game:start'),
     returnToLobby: () => sendAction('game:return_lobby'),
