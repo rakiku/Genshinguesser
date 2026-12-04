@@ -940,3 +940,18 @@
   background: rgba(0, 0, 0, 0.22);
   border: 1px solid rgba(255, 255, 255, 0.06);
 }
+
+.qv-score-time {
+  font-size: .74rem;
+  font-weight: 700;
+  padding-top: .15rem;
+  border-top: 1px dashed rgba(255, 255, 255, 0.12);
+}
+
+.qv-score-time.is-win {
+  color: #ffd700;
+}
+
+.qv-score-time.is-late {
+  color: #9ecbff;
+}
