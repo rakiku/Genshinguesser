@@ -1,5 +1,5 @@
 /**
- * quiz-engine.js — データクイズ自動生成 & 判定エンジン（選択肢画像対応・ダミー最適化版）
+ * quiz-engine.js — データクイズ自動生成 & 判定エンジン（シルエットクイズ・選択肢画像対応）
  */
 (function (root, factory) {
   if (typeof module !== 'undefined' && module.exports) {
@@ -83,9 +83,6 @@
     return `${imageBase}/${dir}/${encodeURIComponent(value)}.png`;
   }
 
-  // -------------------------------------------------------------------------
-  // ハードモード用：属性値（素材・元素・国など）の読み仮名辞書
-  // -------------------------------------------------------------------------
   const ATTR_READINGS = {
     '炎': ['ほのお', '炎元素', 'ほのおげんそ'],
     '水': ['みず', '水元素', 'みずげんそ'],
@@ -296,9 +293,6 @@
     { key: 'weaponType', ask: '武器種' },
   ];
 
-  // -------------------------------------------------------------------------
-  // 絞り込み問題のダミー選出ロジック
-  // -------------------------------------------------------------------------
   function selectFilterDummies(pool, target, chosen, entityType, rng) {
     const chosenKeys = new Set(chosen.map(a => a.key));
     const attrCounts = {};
@@ -313,12 +307,10 @@
       for (const a of chosen) {
         if (String(item[a.key]) === String(target[a.key])) {
           matchedConds++;
-          // 該当人数が絞られた条件ほど少し優先し、より「惜しい」ダミーを出しやすくする
           rareScore += Math.round(100 / Math.max(1, attrCounts[a.key]));
         }
       }
 
-      // 問題条件に含まれていない基本属性の一致で紛らわしさを底上げ
       let bonus = 0;
       if (entityType === 'character') {
         if (!chosenKeys.has('element') && item.element === target.element) bonus += 40;
@@ -371,8 +363,6 @@
 
       const top3 = selectFilterDummies(pool, target, chosen, entityType, rng);
       if (top3.length < 3) continue;
-
-      // 最初の90回は「3つすべてのダミーが少なくとも1つ以上の条件を満たす問題」のみ採用
       if (attempt < 90 && top3.some(x => x.matchedConds === 0)) continue;
 
       const dummyItems = top3.map(x => x.item);
@@ -407,9 +397,6 @@
     return null;
   }
 
-  // -------------------------------------------------------------------------
-  // 属性当て問題のダミースコアリングロジック
-  // -------------------------------------------------------------------------
   function scoreDerivedDummy(target, tplKey, candidateVal, pool, entityType) {
     const ansVal = String(target[tplKey]);
     const valStr = String(candidateVal);
@@ -431,7 +418,6 @@
         if (holders.some(x => x.country === target.country)) score += 500;
         if (holders.some(x => x.element === target.element)) score += 50;
       } else if (tplKey === 'ascensionStat') {
-        // 対象キャラと別の「〇〇元素ダメージ」は明らかに当てはまらないため除外レベルで減点
         if (ALL_ELEMENT_DMG_SET.has(valStr) && valStr !== ELEMENT_DMG_STATS[target.element]) {
           return -10000;
         }
@@ -450,7 +436,6 @@
         if (holders.some(x => x.element === target.element || x.weapon === target.weapon)) score += 100;
       }
     } else {
-      // weapon
       if (tplKey === 'weaponBreakMaterial') {
         const breakGroup = findGroupFor(WEAPON_BREAK_GROUPS, ansVal);
         if (breakGroup && breakGroup.includes(valStr)) score += 3000;
@@ -529,16 +514,95 @@
     return null;
   }
 
+  // -------------------------------------------------------------------------
+  // シルエットクイズ生成（data.js のキャラ/武器画像を使用）
+  // -------------------------------------------------------------------------
+  function generateSilhouetteQuestion(entityType = 'mix', rng = Math.random, imageBase = '../files') {
+    const resolvedType = (entityType === 'character' || entityType === 'weapon')
+      ? entityType
+      : (rng() < 0.65 ? 'character' : 'weapon');
+
+    const pool = (resolvedType === 'weapon' ? getWeapons().filter(w => w.rarity >= 4) : getChars())
+      .filter(item => Boolean(item.iconUrl));
+
+    if (pool.length < 4) return null;
+
+    const target = pickRandom(pool, rng);
+    const candidates = shuffle(pool.filter(x => x.id !== target.id), rng);
+    candidates.sort((a, b) => {
+      let sa = 0;
+      let sb = 0;
+      if (resolvedType === 'character') {
+        if (a.weapon === target.weapon) sa += 20;
+        if (a.element === target.element) sa += 15;
+        if (a.bodyLabel === target.bodyLabel) sa += 10;
+        if (b.weapon === target.weapon) sb += 20;
+        if (b.element === target.element) sb += 15;
+        if (b.bodyLabel === target.bodyLabel) sb += 10;
+      } else {
+        if (a.weaponType === target.weaponType) sa += 30;
+        if (a.rarity === target.rarity) sa += 10;
+        if (b.weaponType === target.weaponType) sb += 30;
+        if (b.rarity === target.rarity) sb += 10;
+      }
+      return sb - sa;
+    });
+
+    const dummyItems = candidates.slice(0, 3);
+    const imgUrl = resolveIconUrl(target.iconUrl, imageBase);
+    const choiceDetails = shuffle([target, ...dummyItems], rng).map(item => ({
+      label: item.name,
+      iconUrl: '', // シルエットクイズのため選択肢アイコンは隠す
+    }));
+
+    const label = resolvedType === 'weapon' ? '武器' : 'キャラクター';
+    return {
+      kind: 'data',
+      subType: 'silhouette',
+      entityType: resolvedType,
+      answerType: 'entity',
+      question: `このシルエットの${label}はどれ？`,
+      answer: target.name,
+      answerItem: target,
+      dummyChoices: dummyItems.map(d => d.name),
+      choices: choiceDetails.map(c => c.label),
+      choiceDetails,
+      hintIcons: [],
+      media: {
+        imageUrl: imgUrl,
+        isSilhouette: true,
+        revealImageUrl: imgUrl,
+      },
+      explanation: `正解は「${target.name}」です！`,
+    };
+  }
+
   function generateDataQuestion(genreMode = 'mix', rng = Math.random, imageBase = '../files') {
+    if (genreMode === 'silhouette') {
+      return generateSilhouetteQuestion('mix', rng, imageBase)
+        || generateUniqueFilterQuestion('character', rng, imageBase);
+    }
+
     let entityType = genreMode;
     if (genreMode !== 'character' && genreMode !== 'weapon') {
       entityType = rng() < 0.6 ? 'character' : 'weapon';
     }
-    const q = rng() < 0.6
-      ? generateUniqueFilterQuestion(entityType, rng, imageBase)
-      : generateDerivedQuestion(entityType, rng, imageBase);
 
-    return q || generateUniqueFilterQuestion(entityType, rng, imageBase) || generateDerivedQuestion(entityType, rng, imageBase);
+    // 20%の確率でシルエットクイズを混ぜる
+    const roll = rng();
+    let q = null;
+    if (roll < 0.20) {
+      q = generateSilhouetteQuestion(entityType, rng, imageBase);
+    } else if (roll < 0.68) {
+      q = generateUniqueFilterQuestion(entityType, rng, imageBase);
+    } else {
+      q = generateDerivedQuestion(entityType, rng, imageBase);
+    }
+
+    return q
+      || generateUniqueFilterQuestion(entityType, rng, imageBase)
+      || generateDerivedQuestion(entityType, rng, imageBase)
+      || generateSilhouetteQuestion(entityType, rng, imageBase);
   }
 
   function getDailyQuizQuestion(dateStr, imageBase = 'files') {
@@ -581,7 +645,12 @@
           if (h.includes(qHira) && priority > 3) { hitName = n; priority = 3; }
         }
         if (hitName) {
-          matched.push({ name: item.name, sub: hitName !== item.name ? hitName : '', iconUrl: item.iconUrl, priority });
+          matched.push({
+            name: item.name,
+            sub: hitName !== item.name ? hitName : '',
+            iconUrl: questionObj.subType === 'silhouette' ? '' : item.iconUrl,
+            priority,
+          });
         }
       }
       matched.sort((a, b) => a.priority - b.priority || a.name.localeCompare(b.name, 'ja'));
@@ -599,7 +668,7 @@
         .slice(0, 8);
     }
 
-    if (questionObj.kind === 'variety') {
+    if (questionObj.kind === 'variety' || questionObj.kind === 'bgm') {
       if (questionObj.forceChoice && Array.isArray(questionObj.choices)) {
         return questionObj.choices
           .filter(c => katakanaToHiragana(String(c).toLowerCase()).includes(qHira))
@@ -620,6 +689,7 @@
 
   return {
     generateDataQuestion,
+    generateSilhouetteQuestion,
     getDailyQuizQuestion,
     checkQuizAnswer,
     searchQuizSuggestions,
