@@ -48,7 +48,7 @@ function parseQueryParams() {
   const d = p.get('diff');
   const r = p.get('rule');
   if (k === 'data' || k === 'variety' || k === 'bgm') quizKind = k;
-  if (g === 'character' || g === 'weapon' || g === 'mix' || g === 'silhouette') quizGenre = g;
+  if (g === 'character' || g === 'weapon' || g === 'mix') quizGenre = g;
   if (d === 'easy' || d === 'normal' || d === 'hard') quizDiff = d;
   if (r === 'ten' || r === 'endless' || r === 'challenge') quizRule = r;
 }
@@ -407,7 +407,7 @@ function renderSoloMedia(media) {
     const img = document.createElement('img');
     img.src = media.imageUrl;
     img.alt = '問題画像';
-    img.className = `quiz-media-img${media.isSilhouette ? ' is-silhouette' : ''}`;
+    img.className = 'quiz-media-img';
     img.id = 'soloMediaImg';
     img.onerror = () => img.remove();
     box.appendChild(img);
@@ -669,9 +669,6 @@ function submitAnswer(value, clickedBtn = null) {
   closeQuizSuggest();
   stopSoloMedia();
 
-  // シルエット解除
-  const silImg = document.getElementById('soloMediaImg');
-  if (silImg) silImg.classList.remove('is-silhouette');
 
   const isCorrect = window.GenshinQuizEngine.checkQuizAnswer(currentQuestion, trimmed, quizDiff);
   if (isCorrect) {
