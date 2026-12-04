@@ -955,3 +955,23 @@
 .qv-score-time.is-late {
   color: #9ecbff;
 }
+
+.qv-member-chip.disconnected {
+  opacity: .55;
+  border-style: dashed;
+}
+
+.qv-kick-chip-btn {
+  border: none;
+  background: rgba(248, 81, 73, 0.22);
+  color: #ff9c9c;
+  border-radius: 4px;
+  font-size: .68rem;
+  padding: .08rem .32rem;
+  cursor: pointer;
+}
+
+.qv-kick-chip-btn:hover {
+  background: rgba(248, 81, 73, 0.5);
+  color: #fff;
+}
