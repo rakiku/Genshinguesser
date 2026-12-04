@@ -824,7 +824,7 @@
     normalizeRules(rules) {
       const r = rules || {};
       const teamCount = Math.round(clampNumber(r.teamCount, 2, 6, DEFAULT_QUIZ_RULES.teamCount));
-      const validKinds = ['all', 'data_mix', 'data_char', 'data_weapon', 'variety'];
+      const validKinds = ['all', 'data_mix', 'data_char', 'data_weapon', 'variety', 'bgm'];
       const kind = validKinds.includes(r.kind) ? r.kind : DEFAULT_QUIZ_RULES.kind;
       const questionCount = Math.round(clampNumber(r.questionCount, 1, 100, DEFAULT_QUIZ_RULES.questionCount));
       const displayMode = r.displayMode === 'instant' ? 'instant' : 'typewriter';
