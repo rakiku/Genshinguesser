@@ -392,7 +392,6 @@
       data_mix: 'mix',
       data_char: 'character',
       data_weapon: 'weapon',
-      data_silhouette: 'silhouette',
     };
     const dataGenre = genreMap[kind] || 'mix';
 
@@ -1094,7 +1093,7 @@
         img.src = media.imageUrl;
         img.alt = '問題画像';
         img.id = 'qvMediaImg';
-        img.className = `quiz-media-img${media.isSilhouette ? ' is-silhouette' : ''}`;
+        img.className = 'quiz-media-img';
         img.onerror = () => img.remove();
         box.appendChild(img);
       }
@@ -1126,10 +1125,8 @@
       box.classList.remove('hidden');
     }
 
-    // シルエット状態の切り替え
     const imgEl = document.getElementById('qvMediaImg');
     if (imgEl) {
-      imgEl.classList.toggle('is-silhouette', Boolean(media.isSilhouette && snap.phase !== 'round_result'));
       if (snap.question?.hiddenByRule && snap.phase !== 'round_result') {
         imgEl.classList.add('hidden');
       } else {
