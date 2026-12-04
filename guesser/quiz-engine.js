@@ -577,16 +577,17 @@
     };
   }
 
-  function generateDataQuestion(genreMode = 'mix', rng = Math.random, imageBase = '../files') {
-    if (genreMode === 'silhouette') {
-      return generateSilhouetteQuestion('mix', rng, imageBase)
-        || generateUniqueFilterQuestion('character', rng, imageBase);
-    }
-
+function generateDataQuestion(genreMode = 'mix', rng = Math.random, imageBase = '../files') {
     let entityType = genreMode;
     if (genreMode !== 'character' && genreMode !== 'weapon') {
       entityType = rng() < 0.6 ? 'character' : 'weapon';
     }
+    const q = rng() < 0.6
+      ? generateUniqueFilterQuestion(entityType, rng, imageBase)
+      : generateDerivedQuestion(entityType, rng, imageBase);
+
+    return q || generateUniqueFilterQuestion(entityType, rng, imageBase) || generateDerivedQuestion(entityType, rng, imageBase);
+  }
 
     // 20%の確率でシルエットクイズを混ぜる
     const roll = rng();
@@ -645,10 +646,10 @@
           if (h.includes(qHira) && priority > 3) { hitName = n; priority = 3; }
         }
         if (hitName) {
-          matched.push({
+         matched.push({
             name: item.name,
             sub: hitName !== item.name ? hitName : '',
-            iconUrl: questionObj.subType === 'silhouette' ? '' : item.iconUrl,
+            iconUrl: item.iconUrl,
             priority,
           });
         }
@@ -689,7 +690,6 @@
 
   return {
     generateDataQuestion,
-    generateSilhouetteQuestion,
     getDailyQuizQuestion,
     checkQuizAnswer,
     searchQuizSuggestions,
