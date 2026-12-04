@@ -1,10 +1,3 @@
-'use strict';
-
-/**
- * 対抗早押しクイズ用 WebRTC (P2P) 1対N 通信モジュール（PeerJS）
- * スタンプ軽量配信・ホスト手動譲渡・ホスト離脱時の自動マイグレーション対応
- */
-
 (function (root) {
   const PEER_PREFIX = 'genshin-quiz-p2p-';
   const PEERJS_CDN_URL = 'https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js';
@@ -13,7 +6,7 @@
   let _hostConn = null;
   let _guestConns = new Map();
   let _handlers = {};
-  let _session = null; // { roomCode, playerKey, isHost, playerName, epoch }
+  let _session = null;
   let _isHost = false;
   let _manager = null;
   let _timerInterval = null;
@@ -211,10 +204,17 @@
         reply({ ok: true });
         broadcastState();
       } else if (type === 'game:buzz') {
-        const room = _manager.submitBuzz({ code, playerKey: senderKey });
+        const prevPhase = _manager.getRoom(code)?.phase;
+        const room = _manager.submitBuzz({
+          code,
+          playerKey: senderKey,
+          clientBuzzPhaseId: payload?.buzzPhaseId,
+        });
         reply({ ok: true });
         broadcastState();
-        broadcastEvent('quiz:phase_changed', { phase: room.phase, roundNumber: room.roundNumber, lastAction: room.lastAction });
+        if (prevPhase === 'buzzing' && room.phase === 'answering_ready') {
+          broadcastEvent('quiz:phase_changed', { phase: room.phase, roundNumber: room.roundNumber, lastAction: room.lastAction });
+        }
       } else if (type === 'game:answer_ready') {
         const room = _manager.confirmAnswerReady({ code, playerKey: senderKey });
         reply({ ok: true });
@@ -226,7 +226,6 @@
         broadcastState();
         broadcastEvent('quiz:phase_changed', { phase: room.phase, roundNumber: room.roundNumber, lastAction: room.lastAction });
       } else if (type === 'stamp:send') {
-        // スタンプ時は broadcastState() を呼ばず、軽量イベントのみ配信する
         const { entry } = _manager.sendStamp({ code, playerKey: senderKey, stamp: payload?.stamp });
         reply({ ok: true });
         broadcastEvent('quiz:stamp', entry);
@@ -532,7 +531,11 @@
         if (!settled) {
           settled = true;
           disconnect(true);
-          reject(new Error('P2P通信エラー: ' + (err.message || err.type)));
+          if (err && err.type === 'peer-unavailable') {
+            reject(new Error('ルームが見つかりません。コードが違うか、ホストが終了した可能性があります。'));
+          } else {
+            reject(new Error('P2P通信エラー: ' + (err.message || err.type)));
+          }
         } else if (_handlers.onError) {
           _handlers.onError(err);
         }
@@ -599,9 +602,16 @@
           stopHostTimer();
           _manager.returnToLobby({ code, playerKey: key });
         } else if (type === 'game:buzz') {
-          const room = _manager.submitBuzz({ code, playerKey: key });
+          const prevPhase = _manager.getRoom(code)?.phase;
+          const room = _manager.submitBuzz({
+            code,
+            playerKey: key,
+            clientBuzzPhaseId: payload.buzzPhaseId,
+          });
           broadcastState();
-          broadcastEvent('quiz:phase_changed', { phase: room.phase, roundNumber: room.roundNumber, lastAction: room.lastAction });
+          if (prevPhase === 'buzzing' && room.phase === 'answering_ready') {
+            broadcastEvent('quiz:phase_changed', { phase: room.phase, roundNumber: room.roundNumber, lastAction: room.lastAction });
+          }
           return Promise.resolve({ ok: true });
         } else if (type === 'game:answer_ready') {
           const room = _manager.confirmAnswerReady({ code, playerKey: key });
@@ -614,7 +624,6 @@
           broadcastEvent('quiz:phase_changed', { phase: room.phase, roundNumber: room.roundNumber, lastAction: room.lastAction });
           return Promise.resolve({ ok: true, isCorrect });
         } else if (type === 'stamp:send') {
-          // スタンプ時は broadcastState() を呼ばず、軽量イベントのみ配信する
           const { entry } = _manager.sendStamp({ code, playerKey: key, stamp: payload.stamp });
           broadcastEvent('quiz:stamp', entry);
           return Promise.resolve({ ok: true });
@@ -712,7 +721,7 @@
     transferHost: targetPlayerId => sendAction('host:transfer', { targetPlayerId }),
     startGame: () => sendAction('game:start'),
     returnToLobby: () => sendAction('game:return_lobby'),
-    buzz: () => sendAction('game:buzz'),
+    buzz: buzzPhaseId => sendAction('game:buzz', { buzzPhaseId }),
     confirmAnswerReady: () => sendAction('game:answer_ready'),
     submitAnswer: answerText => sendAction('game:submit_answer', { answerText }),
     sendStamp: stamp => sendAction('stamp:send', { stamp }),
