@@ -3,8 +3,8 @@
 // ---------------------------------------------------------------------------
 // 状態管理
 // ---------------------------------------------------------------------------
-let quizKind = 'data';      // 'data' | 'variety'
-let quizGenre = 'mix';      // 'mix' | 'character' | 'weapon'
+let quizKind = 'data';      // 'data' | 'variety' | 'bgm'
+let quizGenre = 'mix';      // 'mix' | 'character' | 'weapon' | 'silhouette'
 let quizDiff = 'easy';      // 'easy' | 'normal' | 'hard'
 let quizRule = 'ten';       // 'ten' | 'endless' | 'challenge'
 
@@ -19,7 +19,7 @@ let sessionHistory = [];
 let suggestItems = [];
 let suggestIndex = -1;
 
-// GitHub同期設定（styles.js / database.html と同一リポジトリ）
+// GitHub同期設定
 const GITHUB_OWNER = 'rakiku';
 const GITHUB_REPO  = 'Genshinguesser';
 const VARIETY_JSON_PATH = 'guesser/variety-quiz.json';
@@ -47,14 +47,14 @@ function parseQueryParams() {
   const g = p.get('genre');
   const d = p.get('diff');
   const r = p.get('rule');
-  if (k === 'data' || k === 'variety') quizKind = k;
-  if (g === 'character' || g === 'weapon' || g === 'mix') quizGenre = g;
+  if (k === 'data' || k === 'variety' || k === 'bgm') quizKind = k;
+  if (g === 'character' || g === 'weapon' || g === 'mix' || g === 'silhouette') quizGenre = g;
   if (d === 'easy' || d === 'normal' || d === 'hard') quizDiff = d;
   if (r === 'ten' || r === 'endless' || r === 'challenge') quizRule = r;
 }
 
 // ---------------------------------------------------------------------------
-// バラエティ問題ロード & GitHub同期
+// バラエティ問題ロード & GitHub同期・メディアアップロード
 // ---------------------------------------------------------------------------
 async function loadVarietyQuestions() {
   try {
@@ -79,6 +79,17 @@ async function loadVarietyQuestions() {
   }
 }
 
+function getGitHubToken() {
+  let token = localStorage.getItem('github_pat');
+  if (!token) {
+    token = prompt('【初回設定】GitHubのアクセストークン（repo権限）を入力してください:');
+    if (!token) return null;
+    token = token.trim();
+    localStorage.setItem('github_pat', token);
+  }
+  return token;
+}
+
 function b64EncodeUnicode(str) {
   const bytes = new TextEncoder().encode(str);
   let bin = '';
@@ -88,16 +99,10 @@ function b64EncodeUnicode(str) {
 
 async function saveVarietyToGitHub() {
   localStorage.setItem(LS_VARIETY_KEY, JSON.stringify(varietyQuestions));
-
-  let token = localStorage.getItem('github_pat');
+  const token = getGitHubToken();
   if (!token) {
-    token = prompt('【初回設定】GitHubのアクセストークン（repo権限）を入力してください:');
-    if (!token) {
-      alert('トークン未入力のため、このブラウザ内のみに一時保存しました。');
-      return;
-    }
-    token = token.trim();
-    localStorage.setItem('github_pat', token);
+    alert('トークン未入力のため、このブラウザ内のみに一時保存しました。');
+    return;
   }
 
   try {
@@ -133,6 +138,106 @@ async function saveVarietyToGitHub() {
     }
   } catch (e) {
     alert('通信エラーによりGitHubへ保存できませんでした。');
+  }
+}
+
+function readFileAsBase64(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const res = String(reader.result || '');
+      const idx = res.indexOf('base64,');
+      resolve(idx >= 0 ? res.slice(idx + 7) : res);
+    };
+    reader.onerror = () => reject(new Error('ファイルの読み込みに失敗しました。'));
+    reader.readAsDataURL(file);
+  });
+}
+
+function sanitizeRepoFolder(raw) {
+  let clean = String(raw || '').trim().replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
+  clean = clean.replace(/\.\.+/g, '').replace(/[^a-zA-Z0-9_\-\/]/g, '');
+  return clean || 'guesser/media';
+}
+
+function sanitizeFileName(raw) {
+  const base = String(raw || 'file').trim().replace(/\s+/g, '_');
+  return base.replace(/[^a-zA-Z0-9._\-]/g, '') || `media_${Date.now()}`;
+}
+
+function toQuizRelativePath(repoPath) {
+  if (repoPath.startsWith('guesser/')) return repoPath.slice('guesser/'.length);
+  return '../' + repoPath;
+}
+
+async function uploadMediaFileToGitHub(fileInputId, targetUrlInputId, subDefault) {
+  const fileEl = document.getElementById(fileInputId);
+  const urlEl = document.getElementById(targetUrlInputId);
+  const statusEl = document.getElementById('vMediaUploadStatus');
+  const folderEl = document.getElementById('vMediaFolderInput');
+
+  const file = fileEl?.files?.[0];
+  if (!file) {
+    alert('アップロードするファイルを選択してください。');
+    return;
+  }
+
+  if (file.size > 25 * 1024 * 1024) {
+    if (!confirm('ファイルサイズが25MBを超えています（GitHubの制限や読み込み遅延の原因になる可能性があります）。続行しますか？')) {
+      return;
+    }
+  }
+
+  const token = getGitHubToken();
+  if (!token) return;
+
+  const folder = sanitizeRepoFolder(folderEl?.value || `guesser/media/${subDefault}`);
+  const safeName = `${Date.now()}_${sanitizeFileName(file.name)}`;
+  const repoPath = `${folder}/${safeName}`;
+
+  if (statusEl) {
+    statusEl.textContent = `⏳ "${repoPath}" へアップロード中…`;
+    statusEl.classList.remove('hidden');
+  }
+
+  try {
+    const base64Content = await readFileAsBase64(file);
+    const apiUrl = `https://api.github.com/repos/${GITHUB_OWNER}/${GITHUB_REPO}/contents/${repoPath}`;
+    let sha = undefined;
+    const getRes = await fetch(apiUrl, { headers: { Authorization: `token ${token}` } });
+    if (getRes.ok) {
+      const data = await getRes.json();
+      sha = data.sha;
+    }
+
+    const putRes = await fetch(apiUrl, {
+      method: 'PUT',
+      headers: {
+        Authorization: `token ${token}`,
+        Accept: 'application/vnd.github.v3+json',
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        message: `Upload quiz media: ${repoPath}`,
+        content: base64Content,
+        ...(sha ? { sha } : {}),
+      }),
+    });
+
+    if (putRes.ok) {
+      const relPath = toQuizRelativePath(repoPath);
+      if (urlEl) urlEl.value = relPath;
+      if (fileEl) fileEl.value = '';
+      if (statusEl) {
+        statusEl.textContent = `✅ アップロード完了: ${relPath}（※GitHub Pages反映まで1〜2分かかる場合があります）`;
+      }
+    } else {
+      const err = await putRes.json();
+      if (statusEl) statusEl.textContent = `❌ 失敗: ${err.message || putRes.status}`;
+      if (putRes.status === 401 || putRes.status === 403) localStorage.removeItem('github_pat');
+    }
+  } catch (e) {
+    if (statusEl) statusEl.textContent = `❌ アップロード中にエラーが発生しました: ${e.message}`;
   }
 }
 
@@ -178,9 +283,20 @@ function syncSetupButtons() {
 // ---------------------------------------------------------------------------
 // クイズ進行
 // ---------------------------------------------------------------------------
+function getSoloSourcePool() {
+  if (quizKind === 'bgm') {
+    return varietyQuestions.filter(v => Boolean(v.audioUrl));
+  }
+  return varietyQuestions;
+}
+
 function startQuizSession() {
   if (quizKind === 'variety' && varietyQuestions.length === 0) {
     alert('バラエティクイズの問題がまだ登録されていません。');
+    return;
+  }
+  if (quizKind === 'bgm' && getSoloSourcePool().length === 0) {
+    alert('BGMクイズ（音声付き問題）がまだ登録されていません。管理画面（🔐）から音声URL付きの問題を追加してください。');
     return;
   }
 
@@ -188,7 +304,7 @@ function startQuizSession() {
   correctCount = 0;
   challengeLives = 3;
   sessionHistory = [];
-  varietyQueue = shuffleArray([...varietyQuestions]);
+  varietyQueue = shuffleArray([...getSoloSourcePool()]);
 
   document.getElementById('quizSetupCard')?.classList.add('hidden');
   document.getElementById('quizResultCard')?.classList.add('hidden');
@@ -211,25 +327,35 @@ function buildNextQuestion() {
     return window.GenshinQuizEngine.generateDataQuestion(quizGenre, Math.random, '../files');
   }
 
+  const pool = getSoloSourcePool();
   if (varietyQueue.length === 0) {
-    varietyQueue = shuffleArray([...varietyQuestions]);
+    varietyQueue = shuffleArray([...pool]);
   }
   const v = varietyQueue.pop();
   const dummies = (v.dummyChoices || []).filter(Boolean).slice(0, 3);
-  const isForceChoice = Boolean(
+  const isChoiceText = Boolean(
+    v.showChoicesBeforeBuzz ||
     v.forceChoice ||
     dummies.length === 1 ||
-    /次のうち|どれ[？?]?$|間違っているのは|正しいのは/.test(v.question)
+    /(^次のうち|次の.*うち|間違っているのは|正しいのは)/.test(v.question)
   );
+
   return {
-    kind: 'variety',
+    kind: quizKind === 'bgm' ? 'bgm' : 'variety',
     question: v.question,
     answer: v.answer,
-    forceChoice: isForceChoice,
+    forceChoice: isChoiceText,
+    showChoicesBeforeBuzz: Boolean(v.showChoicesBeforeBuzz),
     acceptAnswers: v.acceptAnswers || [],
     choices: shuffleArray([v.answer, ...dummies]),
-    varietyAnswerPool: varietyQuestions,
+    varietyAnswerPool: pool,
     hintIcons: [],
+    media: (v.imageUrl || v.audioUrl || v.videoUrl) ? {
+      imageUrl: v.imageUrl || '',
+      audioUrl: v.audioUrl || '',
+      videoUrl: v.videoUrl || '',
+      isSilhouette: false,
+    } : null,
     explanation: v.explanation || `正解は「${v.answer}」です。`,
   };
 }
@@ -249,7 +375,7 @@ function loadNextQuestion() {
 }
 
 function updateHud() {
-  const kindLabel = quizKind === 'data' ? 'データクイズ' : 'バラエティ';
+  const kindLabel = { data: 'データクイズ', variety: 'バラエティ', bgm: 'BGMクイズ' }[quizKind] || 'クイズ';
   const diffLabel = { easy: 'イージー', normal: 'ノーマル', hard: 'ハード' }[quizDiff];
   document.getElementById('hudModeBadge').textContent = `${kindLabel} / ${diffLabel}`;
 
@@ -266,8 +392,61 @@ function updateHud() {
   }
 }
 
+function renderSoloMedia(media) {
+  const box = document.getElementById('quizMediaBox');
+  if (!box) return;
+  stopSoloMedia();
+  box.innerHTML = '';
+
+  if (!media || (!media.imageUrl && !media.audioUrl && !media.videoUrl)) {
+    box.classList.add('hidden');
+    return;
+  }
+
+  if (media.imageUrl) {
+    const img = document.createElement('img');
+    img.src = media.imageUrl;
+    img.alt = '問題画像';
+    img.className = `quiz-media-img${media.isSilhouette ? ' is-silhouette' : ''}`;
+    img.id = 'soloMediaImg';
+    img.onerror = () => img.remove();
+    box.appendChild(img);
+  }
+  if (media.audioUrl) {
+    const badge = document.createElement('span');
+    badge.className = 'quiz-bgm-badge';
+    badge.textContent = '🎶 BGM再生中';
+    const audio = document.createElement('audio');
+    audio.src = media.audioUrl;
+    audio.controls = true;
+    audio.autoplay = true;
+    audio.className = 'quiz-media-audio';
+    audio.id = 'soloMediaAudio';
+    box.append(badge, audio);
+    audio.play().catch(() => {});
+  }
+  if (media.videoUrl) {
+    const video = document.createElement('video');
+    video.src = media.videoUrl;
+    video.controls = true;
+    video.playsInline = true;
+    video.className = 'quiz-media-video';
+    video.id = 'soloMediaVideo';
+    box.appendChild(video);
+  }
+  box.classList.remove('hidden');
+}
+
+function stopSoloMedia() {
+  const audio = document.getElementById('soloMediaAudio');
+  if (audio) { try { audio.pause(); } catch (e) { /* noop */ } }
+  const video = document.getElementById('soloMediaVideo');
+  if (video) { try { video.pause(); } catch (e) { /* noop */ } }
+}
+
 function renderQuestionCard() {
   document.getElementById('quizQuestionText').textContent = currentQuestion.question;
+  renderSoloMedia(currentQuestion.media);
 
   // ノーマル/ハード用：選択式問題の選択肢テキスト表示
   const textChoicesEl = document.getElementById('quizTextChoices');
@@ -426,6 +605,7 @@ function bindPlayUI() {
   });
 
   document.getElementById('quizQuitBtn')?.addEventListener('click', () => {
+    stopSoloMedia();
     if (sessionHistory.length > 0 && confirm('現在の結果を終了して結果画面を見ますか？')) {
       showFinalResult();
     } else if (sessionHistory.length === 0 || confirm('設定画面に戻りますか？')) {
@@ -442,7 +622,7 @@ function renderQuizSuggest(items) {
   if (!items || items.length === 0) { closeQuizSuggest(); return; }
 
   list.innerHTML = '';
-  items.forEach((entry, idx) => {
+  items.forEach(entry => {
     const row = document.createElement('div');
     row.className = 'suggest-item';
     if (entry.iconUrl) {
@@ -487,6 +667,11 @@ function submitAnswer(value, clickedBtn = null) {
 
   answeredCurrent = true;
   closeQuizSuggest();
+  stopSoloMedia();
+
+  // シルエット解除
+  const silImg = document.getElementById('soloMediaImg');
+  if (silImg) silImg.classList.remove('is-silhouette');
 
   const isCorrect = window.GenshinQuizEngine.checkQuizAnswer(currentQuestion, trimmed, quizDiff);
   if (isCorrect) {
@@ -502,9 +687,8 @@ function submitAnswer(value, clickedBtn = null) {
     isCorrect,
   });
 
-  // UI更新
   if (quizDiff === 'easy') {
-    document.querySelectorAll('.quiz-choice-btn').forEach(btn => {
+    document.querySelectorAll('#quizChoicesGrid .quiz-choice-btn').forEach(btn => {
       btn.disabled = true;
       const val = btn.dataset.value || btn.textContent;
       if (val === currentQuestion.answer) btn.classList.add('is-correct');
@@ -539,6 +723,7 @@ function shouldEndSession() {
 // 結果画面 & 共有
 // ---------------------------------------------------------------------------
 function showFinalResult() {
+  stopSoloMedia();
   document.getElementById('quizPlayCard').classList.add('hidden');
   document.getElementById('quizResultCard').classList.remove('hidden');
 
@@ -575,7 +760,7 @@ function bindResultUI() {
 }
 
 function buildQuizShareText() {
-  const kindLabel = quizKind === 'data' ? 'データクイズ' : 'バラエティクイズ';
+  const kindLabel = { data: 'データクイズ', variety: 'バラエティクイズ', bgm: 'BGMクイズ' }[quizKind] || 'クイズ';
   const diffLabel = { easy: 'イージー', normal: 'ノーマル', hard: 'ハード' }[quizDiff];
   const ruleLabel = { ten: '10問', endless: 'エンドレス', challenge: 'チャレンジ' }[quizRule];
   const marks = sessionHistory.map(h => (h.isCorrect ? '⭕' : '❌')).join('');
@@ -609,6 +794,10 @@ function bindAdminUI() {
   document.getElementById('vManageOverlay')?.addEventListener('click', closeVManage);
   document.getElementById('vSaveBtn')?.addEventListener('click', handleSaveVarietyQuestion);
   document.getElementById('vCancelEditBtn')?.addEventListener('click', resetVarietyForm);
+
+  document.getElementById('vUploadImageBtn')?.addEventListener('click', () => uploadMediaFileToGitHub('vImageFileInput', 'vImageUrlInput', 'images'));
+  document.getElementById('vUploadAudioBtn')?.addEventListener('click', () => uploadMediaFileToGitHub('vAudioFileInput', 'vAudioUrlInput', 'audio'));
+  document.getElementById('vUploadVideoBtn')?.addEventListener('click', () => uploadMediaFileToGitHub('vVideoFileInput', 'vVideoUrlInput', 'video'));
 }
 
 function closeVAuth() {
@@ -641,7 +830,12 @@ function resetVarietyForm() {
   document.getElementById('vDummy1').value = '';
   document.getElementById('vDummy2').value = '';
   document.getElementById('vDummy3').value = '';
+  document.getElementById('vShowChoicesInput').checked = false;
+  document.getElementById('vImageUrlInput').value = '';
+  document.getElementById('vAudioUrlInput').value = '';
+  document.getElementById('vVideoUrlInput').value = '';
   document.getElementById('vExplanationInput').value = '';
+  document.getElementById('vMediaUploadStatus')?.classList.add('hidden');
   document.getElementById('vSaveBtn').textContent = '追加してGitHubへ保存';
   document.getElementById('vCancelEditBtn').classList.add('hidden');
 }
@@ -649,14 +843,20 @@ function resetVarietyForm() {
 async function handleSaveVarietyQuestion() {
   const question = document.getElementById('vQuestionInput').value.trim();
   const answer = document.getElementById('vAnswerInput').value.trim();
-  const d1 = document.getElementById('vDummy1').value.trim();
-  const d2 = document.getElementById('vDummy2').value.trim();
-  const d3 = document.getElementById('vDummy3').value.trim();
+  const dummies = [
+    document.getElementById('vDummy1').value.trim(),
+    document.getElementById('vDummy2').value.trim(),
+    document.getElementById('vDummy3').value.trim(),
+  ].filter(Boolean);
   const acceptRaw = document.getElementById('vAcceptInput').value.trim();
+  const showChoicesBeforeBuzz = document.getElementById('vShowChoicesInput').checked;
+  const imageUrl = document.getElementById('vImageUrlInput').value.trim();
+  const audioUrl = document.getElementById('vAudioUrlInput').value.trim();
+  const videoUrl = document.getElementById('vVideoUrlInput').value.trim();
   const explanation = document.getElementById('vExplanationInput').value.trim();
 
-  if (!question || !answer || !d1 || !d2 || !d3) {
-    alert('問題文・正解・イージー用ダミー選択肢3つはすべて入力してください。');
+  if (!question || !answer || dummies.length < 1) {
+    alert('問題文・正解・ダミー選択肢（最低1つ、通常3つ）を入力してください。');
     return;
   }
 
@@ -665,9 +865,13 @@ async function handleSaveVarietyQuestion() {
     question,
     answer,
     acceptAnswers: acceptRaw ? acceptRaw.split(/[,、]/).map(s => s.trim()).filter(Boolean) : [],
-    dummyChoices: [d1, d2, d3],
+    dummyChoices: dummies,
     explanation,
   };
+  if (showChoicesBeforeBuzz) entry.showChoicesBeforeBuzz = true;
+  if (imageUrl) entry.imageUrl = imageUrl;
+  if (audioUrl) entry.audioUrl = audioUrl;
+  if (videoUrl) entry.videoUrl = videoUrl;
 
   const editIdx = document.getElementById('vEditIndex').value;
   if (editIdx !== '') {
@@ -688,10 +892,17 @@ function renderVarietyAdminList() {
   list.innerHTML = '';
 
   varietyQuestions.forEach((q, idx) => {
+    const tags = [];
+    if (q.showChoicesBeforeBuzz) tags.push('選択強制');
+    if (q.imageUrl) tags.push('画像');
+    if (q.audioUrl) tags.push('BGM');
+    if (q.videoUrl) tags.push('動画');
+    const tagStr = tags.length ? ` <span style="color:var(--accent);">[${tags.join('・')}]</span>` : '';
+
     const card = document.createElement('div');
     card.className = 'variety-item-card';
     card.innerHTML = `
-      <div><strong>Q:</strong> ${escapeHtml(q.question)}</div>
+      <div><strong>Q:</strong> ${escapeHtml(q.question)}${tagStr}</div>
       <div><strong>A:</strong> ${escapeHtml(q.answer)} <span style="opacity:.75;">（他択: ${(q.dummyChoices || []).map(escapeHtml).join(', ')}）</span></div>
     `;
 
@@ -710,6 +921,10 @@ function renderVarietyAdminList() {
       document.getElementById('vDummy1').value = (q.dummyChoices || [])[0] || '';
       document.getElementById('vDummy2').value = (q.dummyChoices || [])[1] || '';
       document.getElementById('vDummy3').value = (q.dummyChoices || [])[2] || '';
+      document.getElementById('vShowChoicesInput').checked = Boolean(q.showChoicesBeforeBuzz);
+      document.getElementById('vImageUrlInput').value = q.imageUrl || '';
+      document.getElementById('vAudioUrlInput').value = q.audioUrl || '';
+      document.getElementById('vVideoUrlInput').value = q.videoUrl || '';
       document.getElementById('vExplanationInput').value = q.explanation || '';
       document.getElementById('vSaveBtn').textContent = '更新してGitHubへ保存';
       document.getElementById('vCancelEditBtn').classList.remove('hidden');
@@ -740,5 +955,4 @@ function escapeHtml(str) {
     .replace(/"/g, '&quot;');
 }
 
-// 対抗早押しクイズ側へロード済みバラエティ問題を共有
 window.getQuizVarietyQuestions = () => varietyQuestions;
