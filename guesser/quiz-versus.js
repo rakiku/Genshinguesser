@@ -4,7 +4,6 @@
  * quiz-versus.js — 対抗早押しクイズ UI・文字送り・メディア制御・効果音制御
  */
 
-
 (function () {
   const LS_MUTE_KEY = 'genshin-quiz-versus-muted';
   const LS_STREAMER_KEY = 'genshin-quiz-versus-streamer';
@@ -17,6 +16,7 @@
   let isMuted = localStorage.getItem(LS_MUTE_KEY) === '1';
   let isStreamerMode = localStorage.getItem(LS_STREAMER_KEY) === '1';
   let currentMediaKey = '';
+  let inviteEpochParam = null;
 
   const QuizSFX = {
     ctx: null,
@@ -92,6 +92,16 @@
           'info'
         );
       },
+      onKicked: ({ reason, roomCode }) => {
+        stopTypewriter();
+        stopVersusMedia();
+        if (roomCode) {
+          try { sessionStorage.removeItem(LS_SESSION_PREFIX + roomCode); } catch (e) { /* noop */ }
+        }
+        currentSnap = null;
+        showVersusScreen('entry');
+        showNotice(reason || 'ホストによりルームから退出させられました。', 'error');
+      },
       onDisconnect: () => {
         stopVersusMedia();
         showNotice('ホストとの接続が切断されました。', 'error');
@@ -113,6 +123,9 @@
 
     const params = new URLSearchParams(location.search);
     const roomParam = params.get('room');
+    const eParam = params.get('e');
+    if (eParam && Number(eParam) >= 1) inviteEpochParam = Number(eParam);
+
     if (roomParam || params.get('mode') === 'versus') {
       switchTopMode('versus');
       if (roomParam) {
@@ -172,6 +185,9 @@
       const url = new URL(window.location.href);
       url.search = '';
       url.searchParams.set('room', currentSnap.roomCode);
+      if (currentSnap.epoch && currentSnap.epoch > 1) {
+        url.searchParams.set('e', String(currentSnap.epoch));
+      }
       navigator.clipboard.writeText(url.toString()).then(() => flashBtn('qvCopyInviteBtn', 'リンクコピー完了！'));
     });
 
@@ -249,6 +265,29 @@
         showNotice(e.message, 'error');
       }
     });
+
+    // 試合中ホストバーに「🚫 キック」ボタンを自動追加
+    const hostBar = document.getElementById('qvHostPlayBar');
+    if (hostBar && !document.getElementById('qvHostKickPlayBtn')) {
+      const kickBtn = document.createElement('button');
+      kickBtn.type = 'button';
+      kickBtn.id = 'qvHostKickPlayBtn';
+      kickBtn.className = 'icon-btn qv-mini-btn qv-kick-chip-btn';
+      kickBtn.textContent = '🚫 キック';
+      kickBtn.onclick = async () => {
+        const sel = document.getElementById('qvHostTransferSelect');
+        const targetId = sel?.value;
+        if (!targetId) return;
+        const p = currentSnap?.players?.find(x => x.id === targetId);
+        if (!confirm(`${p ? p.name : '選択したプレイヤー'} をルームからキックしますか？`)) return;
+        try {
+          await window.QuizMultiplayer.kickPlayer(targetId);
+        } catch (e) {
+          showNotice(e.message, 'error');
+        }
+      };
+      hostBar.appendChild(kickBtn);
+    }
 
     document.getElementById('qvBuzzBtn')?.addEventListener('click', triggerBuzz);
     document.getElementById('qvWaitStatusMsg')?.addEventListener('click', () => {
@@ -464,11 +503,30 @@
 
     try {
       const storedKey = sessionStorage.getItem(LS_SESSION_PREFIX + code) || undefined;
-      const res = await window.QuizMultiplayer.joinRoom({ code, playerName: name, playerKey: storedKey });
+      const res = await window.QuizMultiplayer.joinRoom({
+        code,
+        playerName: name,
+        playerKey: storedKey,
+        epoch: inviteEpochParam,
+      });
+      inviteEpochParam = null;
       saveSessionKey(res.roomCode, res.playerKey);
       showVersusScreen('lobby');
     } catch (e) {
       sessionStorage.removeItem(LS_SESSION_PREFIX + code);
+      // 招待URLのepochで失敗した場合はコード自動探索でもう1回試みる
+      if (inviteEpochParam) {
+        inviteEpochParam = null;
+        try {
+          const res2 = await window.QuizMultiplayer.joinRoom({ code, playerName: name });
+          saveSessionKey(res2.roomCode, res2.playerKey);
+          showVersusScreen('lobby');
+          return;
+        } catch (e2) {
+          showNotice(e2.message, 'error');
+          return;
+        }
+      }
       showNotice(e.message, 'error');
     } finally {
       if (btn) btn.disabled = false;
@@ -764,22 +822,36 @@
 
   function buildMemberChip(m, isHost) {
     const chip = document.createElement('span');
-    chip.className = `qv-member-chip ${m.isSelf ? 'self' : ''}`;
+    chip.className = `qv-member-chip ${m.isSelf ? 'self' : ''} ${!m.connected ? 'disconnected' : ''}`;
     const label = document.createElement('span');
-    label.textContent = `${m.isHost ? '👑 ' : ''}${m.name}${m.isSelf ? ' (あなた)' : ''}`;
+    const connMark = !m.connected ? '🔌 ' : '';
+    label.textContent = `${connMark}${m.isHost ? '👑 ' : ''}${m.name}${m.isSelf ? ' (あなた)' : ''}${!m.connected ? ' [切断]' : ''}`;
     chip.appendChild(label);
 
-    if (isHost && !m.isSelf && m.connected) {
-      const trBtn = document.createElement('button');
-      trBtn.type = 'button';
-      trBtn.className = 'qv-transfer-chip-btn';
-      trBtn.title = 'この人にホストを譲る';
-      trBtn.textContent = '👑譲る';
-      trBtn.onclick = () => {
-        if (!confirm(`${m.name} さんにホストを譲りますか？`)) return;
-        window.QuizMultiplayer.transferHost(m.id).catch(e => showNotice(e.message, 'error'));
+    if (isHost && !m.isSelf) {
+      if (m.connected) {
+        const trBtn = document.createElement('button');
+        trBtn.type = 'button';
+        trBtn.className = 'qv-transfer-chip-btn';
+        trBtn.title = 'この人にホストを譲る';
+        trBtn.textContent = '👑譲る';
+        trBtn.onclick = () => {
+          if (!confirm(`${m.name} さんにホストを譲りますか？`)) return;
+          window.QuizMultiplayer.transferHost(m.id).catch(e => showNotice(e.message, 'error'));
+        };
+        chip.appendChild(trBtn);
+      }
+
+      const kickBtn = document.createElement('button');
+      kickBtn.type = 'button';
+      kickBtn.className = 'qv-kick-chip-btn';
+      kickBtn.title = 'この人をルームからキックする';
+      kickBtn.textContent = '🚫';
+      kickBtn.onclick = () => {
+        if (!confirm(`${m.name} さんをルームからキック（除外）しますか？`)) return;
+        window.QuizMultiplayer.kickPlayer(m.id).catch(e => showNotice(e.message, 'error'));
       };
-      chip.appendChild(trBtn);
+      chip.appendChild(kickBtn);
     }
     return chip;
   }
@@ -810,14 +882,14 @@
     const hostBar = document.getElementById('qvHostPlayBar');
     const hostSel = document.getElementById('qvHostTransferSelect');
     if (hostBar && hostSel) {
-      const others = snap.players.filter(p => !p.isSelf && p.connected);
+      const others = snap.players.filter(p => !p.isSelf);
       if (snap.self?.isHost && others.length > 0) {
         const prevVal = hostSel.value;
         hostSel.innerHTML = '';
         others.forEach(p => {
           const opt = document.createElement('option');
           opt.value = p.id;
-          opt.textContent = p.name;
+          opt.textContent = p.connected ? p.name : `${p.name} [切断]`;
           hostSel.appendChild(opt);
         });
         if (others.some(o => o.id === prevVal)) hostSel.value = prevVal;
@@ -827,7 +899,6 @@
       }
     }
 
-    // スコアボード（各チームの早押し秒数・押し負け差分表示）
     const board = document.getElementById('qvScoreboard');
     if (board) {
       board.innerHTML = '';
@@ -1266,9 +1337,6 @@
     });
   }
 
-  // -------------------------------------------------------------------------
-  // 文字送りアニメーション
-  // -------------------------------------------------------------------------
   function startTypewriter(snap) {
     stopTypewriter();
     const qTextEl = document.getElementById('qvQuestionText');
@@ -1301,9 +1369,6 @@
     }
   }
 
-  // -------------------------------------------------------------------------
-  // 最終リザルト描画
-  // -------------------------------------------------------------------------
   function renderResult(snap) {
     const winTeam = snap.teams.find(t => t.index === snap.winnerTeamIndex);
     const titleEl = document.getElementById('qvFinalWinnerTitle');
