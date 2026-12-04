@@ -1,5 +1,5 @@
 /**
- * quiz-engine.js — データクイズ自動生成 & 判定エンジン（シルエットクイズ・選択肢画像対応）
+ * quiz-engine.js — データクイズ自動生成 & 判定エンジン（選択肢画像対応）
  */
 (function (root, factory) {
   if (typeof module !== 'undefined' && module.exports) {
@@ -514,70 +514,7 @@
     return null;
   }
 
-  // -------------------------------------------------------------------------
-  // シルエットクイズ生成（data.js のキャラ/武器画像を使用）
-  // -------------------------------------------------------------------------
-  function generateSilhouetteQuestion(entityType = 'mix', rng = Math.random, imageBase = '../files') {
-    const resolvedType = (entityType === 'character' || entityType === 'weapon')
-      ? entityType
-      : (rng() < 0.65 ? 'character' : 'weapon');
-
-    const pool = (resolvedType === 'weapon' ? getWeapons().filter(w => w.rarity >= 4) : getChars())
-      .filter(item => Boolean(item.iconUrl));
-
-    if (pool.length < 4) return null;
-
-    const target = pickRandom(pool, rng);
-    const candidates = shuffle(pool.filter(x => x.id !== target.id), rng);
-    candidates.sort((a, b) => {
-      let sa = 0;
-      let sb = 0;
-      if (resolvedType === 'character') {
-        if (a.weapon === target.weapon) sa += 20;
-        if (a.element === target.element) sa += 15;
-        if (a.bodyLabel === target.bodyLabel) sa += 10;
-        if (b.weapon === target.weapon) sb += 20;
-        if (b.element === target.element) sb += 15;
-        if (b.bodyLabel === target.bodyLabel) sb += 10;
-      } else {
-        if (a.weaponType === target.weaponType) sa += 30;
-        if (a.rarity === target.rarity) sa += 10;
-        if (b.weaponType === target.weaponType) sb += 30;
-        if (b.rarity === target.rarity) sb += 10;
-      }
-      return sb - sa;
-    });
-
-    const dummyItems = candidates.slice(0, 3);
-    const imgUrl = resolveIconUrl(target.iconUrl, imageBase);
-    const choiceDetails = shuffle([target, ...dummyItems], rng).map(item => ({
-      label: item.name,
-      iconUrl: '', // シルエットクイズのため選択肢アイコンは隠す
-    }));
-
-    const label = resolvedType === 'weapon' ? '武器' : 'キャラクター';
-    return {
-      kind: 'data',
-      subType: 'silhouette',
-      entityType: resolvedType,
-      answerType: 'entity',
-      question: `このシルエットの${label}はどれ？`,
-      answer: target.name,
-      answerItem: target,
-      dummyChoices: dummyItems.map(d => d.name),
-      choices: choiceDetails.map(c => c.label),
-      choiceDetails,
-      hintIcons: [],
-      media: {
-        imageUrl: imgUrl,
-        isSilhouette: true,
-        revealImageUrl: imgUrl,
-      },
-      explanation: `正解は「${target.name}」です！`,
-    };
-  }
-
-function generateDataQuestion(genreMode = 'mix', rng = Math.random, imageBase = '../files') {
+  function generateDataQuestion(genreMode = 'mix', rng = Math.random, imageBase = '../files') {
     let entityType = genreMode;
     if (genreMode !== 'character' && genreMode !== 'weapon') {
       entityType = rng() < 0.6 ? 'character' : 'weapon';
@@ -587,23 +524,6 @@ function generateDataQuestion(genreMode = 'mix', rng = Math.random, imageBase = 
       : generateDerivedQuestion(entityType, rng, imageBase);
 
     return q || generateUniqueFilterQuestion(entityType, rng, imageBase) || generateDerivedQuestion(entityType, rng, imageBase);
-  }
-
-    // 20%の確率でシルエットクイズを混ぜる
-    const roll = rng();
-    let q = null;
-    if (roll < 0.20) {
-      q = generateSilhouetteQuestion(entityType, rng, imageBase);
-    } else if (roll < 0.68) {
-      q = generateUniqueFilterQuestion(entityType, rng, imageBase);
-    } else {
-      q = generateDerivedQuestion(entityType, rng, imageBase);
-    }
-
-    return q
-      || generateUniqueFilterQuestion(entityType, rng, imageBase)
-      || generateDerivedQuestion(entityType, rng, imageBase)
-      || generateSilhouetteQuestion(entityType, rng, imageBase);
   }
 
   function getDailyQuizQuestion(dateStr, imageBase = 'files') {
@@ -646,7 +566,7 @@ function generateDataQuestion(genreMode = 'mix', rng = Math.random, imageBase = 
           if (h.includes(qHira) && priority > 3) { hitName = n; priority = 3; }
         }
         if (hitName) {
-         matched.push({
+          matched.push({
             name: item.name,
             sub: hitName !== item.name ? hitName : '',
             iconUrl: item.iconUrl,
