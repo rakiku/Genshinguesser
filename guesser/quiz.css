@@ -164,12 +164,6 @@
   transition: filter .3s ease;
 }
 
-.quiz-media-img.is-silhouette {
-  background: rgba(255, 255, 255, 0.14);
-  filter: brightness(0) contrast(1.4);
-  user-select: none;
-  pointer-events: none;
-}
 
 .quiz-media-audio {
   width: 100%;
