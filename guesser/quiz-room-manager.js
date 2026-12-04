@@ -1,3 +1,4 @@
+t
 (function (root, factory) {
   if (typeof module !== 'undefined' && module.exports) {
     module.exports = factory();
@@ -44,7 +45,7 @@
   const ROUND_BUZZ_BUDGET_MS = 30000;
   const ANSWER_READY_MS = 3000;
   const ANSWER_CHOICE_MS = 7000;
-  const ROUND_RESULT_MS = 5000; // 5秒で自動進行
+  const ROUND_RESULT_MS = 5000;
 
   function generateUUID() {
     if (typeof crypto !== 'undefined' && crypto.randomUUID) {
@@ -81,7 +82,6 @@
     return Math.round(n * 100) / 100;
   }
 
-  // 「次のうち〜」または「選択強制（showChoicesBeforeBuzz）」の問題のみ事前表示対象にする
   function detectChoiceQuestion(q) {
     if (!q) return false;
     if (q.showChoicesBeforeBuzz) return true;
@@ -141,6 +141,11 @@
         lockedTeamIndex: null,
         wrongChoicesByTeam: {},
         roundMissLog: [],
+        buzzRecordsByTeam: {},
+        buzzPhaseId: 1,
+        currentPhaseWinnerTimeSec: null,
+        currentPhaseFirstBuzzAt: null,
+
         buzzPlayerKey: null,
         buzzTeamIndex: null,
 
@@ -309,6 +314,11 @@
         lockedTeamIndex: room.lockedTeamIndex,
         wrongChoicesByTeam: JSON.parse(JSON.stringify(room.wrongChoicesByTeam || {})),
         roundMissLog: [...(room.roundMissLog || [])],
+        buzzRecordsByTeam: JSON.parse(JSON.stringify(room.buzzRecordsByTeam || {})),
+        buzzPhaseId: room.buzzPhaseId || 1,
+        currentPhaseWinnerTimeSec: room.currentPhaseWinnerTimeSec,
+        firstBuzzElapsedMs: room.currentPhaseFirstBuzzAt ? Math.max(0, now - room.currentPhaseFirstBuzzAt) : 0,
+
         buzzPlayerKey: room.buzzPlayerKey,
         buzzTeamIndex: room.buzzTeamIndex,
 
@@ -358,6 +368,13 @@
         lockedTeamIndex: state.lockedTeamIndex ?? null,
         wrongChoicesByTeam: state.wrongChoicesByTeam || {},
         roundMissLog: state.roundMissLog || [],
+        buzzRecordsByTeam: state.buzzRecordsByTeam || {},
+        buzzPhaseId: state.buzzPhaseId || 1,
+        currentPhaseWinnerTimeSec: state.currentPhaseWinnerTimeSec ?? null,
+        currentPhaseFirstBuzzAt: state.currentPhaseWinnerTimeSec !== null && state.currentPhaseWinnerTimeSec !== undefined
+          ? now - (state.firstBuzzElapsedMs || 0)
+          : null,
+
         buzzPlayerKey: state.buzzPlayerKey || null,
         buzzTeamIndex: state.buzzTeamIndex ?? null,
 
@@ -548,6 +565,10 @@
       room.lockedTeamIndex = null;
       room.wrongChoicesByTeam = {};
       room.roundMissLog = [];
+      room.buzzRecordsByTeam = {};
+      room.buzzPhaseId = 1;
+      room.currentPhaseWinnerTimeSec = null;
+      room.currentPhaseFirstBuzzAt = null;
       room.buzzPlayerKey = null;
       room.buzzTeamIndex = null;
       room.phaseEndsAt = null;
@@ -583,6 +604,10 @@
       room.lockedTeamIndex = null;
       room.wrongChoicesByTeam = {};
       room.roundMissLog = [];
+      room.buzzRecordsByTeam = {};
+      room.buzzPhaseId = 1;
+      room.currentPhaseWinnerTimeSec = null;
+      room.currentPhaseFirstBuzzAt = null;
       room.buzzPlayerKey = null;
       room.buzzTeamIndex = null;
       room.roundResult = null;
@@ -608,11 +633,15 @@
       };
     }
 
-    submitBuzz({ code, playerKey }) {
+    submitBuzz({ code, playerKey, clientBuzzPhaseId }) {
       const room = this.requireRoom(code);
-      if (room.status !== 'playing' || room.phase !== 'buzzing') {
-        throw new Error('現在は早押し受付中ではありません。');
+      if (room.status !== 'playing') {
+        throw new Error('現在はプレイ中ではありません。');
       }
+      if (room.phase === 'round_result' || room.phase === 'finished') {
+        return room;
+      }
+
       const player = this.requirePlayer(room, playerKey);
       if (player.teamIndex < 0 || player.teamIndex >= room.rules.teamCount) {
         throw new Error('観戦者は早押しに参加できません。');
@@ -627,34 +656,88 @@
         throw new Error('お手付き中のため、他チームが誤答するまで回答できません。');
       }
 
-      const now = this.now();
-      const segElapsedMs = Math.max(0, now - (room.buzzSegmentStartedAt || now));
-      room.roundBuzzElapsedMs += segElapsedMs;
-      room.roundBuzzBudgetMs = Math.max(0, room.roundBuzzBudgetMs - segElapsedMs);
-      room.lastBuzzTimeSec = Number((room.roundBuzzElapsedMs / 1000).toFixed(2));
-
-      const textLen = String(room.currentQuestion?.question || '').length;
-      if (room.rules.displayMode === 'typewriter') {
-        const progressed = Math.floor((Math.max(0, now - (room.revealSegmentStartedAt || now)) / 1000) * room.revealCharsPerSec);
-        room.revealBaseCount = Math.min(textLen, Math.max(1, room.revealBaseCount + progressed));
-      } else {
-        room.revealBaseCount = textLen;
+      if (clientBuzzPhaseId && Number(clientBuzzPhaseId) !== room.buzzPhaseId) {
+        return room;
       }
 
-      room.phase = 'answering_ready';
-      room.buzzPlayerKey = player.key;
-      room.buzzTeamIndex = player.teamIndex;
-      room.phaseEndsAt = now + ANSWER_READY_MS;
-      room.lastTimerSecond = null;
-      room.updatedAt = now;
-      room.lastAction = {
-        id: this.nextEventId(),
-        type: 'player_buzzed',
-        at: now,
-        playerKey: player.key,
-        playerName: player.name,
-        teamIndex: player.teamIndex,
-      };
+      const now = this.now();
+
+      // 1番乗りで早押し権を獲得
+      if (room.phase === 'buzzing') {
+        const segElapsedMs = Math.max(0, now - (room.buzzSegmentStartedAt || now));
+        room.roundBuzzElapsedMs += segElapsedMs;
+        room.roundBuzzBudgetMs = Math.max(0, room.roundBuzzBudgetMs - segElapsedMs);
+        room.lastBuzzTimeSec = Number((room.roundBuzzElapsedMs / 1000).toFixed(2));
+
+        room.currentPhaseWinnerTimeSec = room.lastBuzzTimeSec;
+        room.currentPhaseFirstBuzzAt = now;
+        room.buzzRecordsByTeam[player.teamIndex] = {
+          playerName: player.name,
+          timeSec: room.lastBuzzTimeSec,
+          diffSec: 0,
+          isWinner: true,
+          buzzPhaseId: room.buzzPhaseId,
+        };
+
+        const textLen = String(room.currentQuestion?.question || '').length;
+        if (room.rules.displayMode === 'typewriter') {
+          const progressed = Math.floor((Math.max(0, now - (room.revealSegmentStartedAt || now)) / 1000) * room.revealCharsPerSec);
+          room.revealBaseCount = Math.min(textLen, Math.max(1, room.revealBaseCount + progressed));
+        } else {
+          room.revealBaseCount = textLen;
+        }
+
+        room.phase = 'answering_ready';
+        room.buzzPlayerKey = player.key;
+        room.buzzTeamIndex = player.teamIndex;
+        room.phaseEndsAt = now + ANSWER_READY_MS;
+        room.lastTimerSecond = null;
+        room.updatedAt = now;
+        room.lastAction = {
+          id: this.nextEventId(),
+          type: 'player_buzzed',
+          at: now,
+          playerKey: player.key,
+          playerName: player.name,
+          teamIndex: player.teamIndex,
+        };
+        return room;
+      }
+
+      // 2番手以降の押し負けタイム計測（解答準備中・解答中）
+      if (room.phase === 'answering_ready' || room.phase === 'answering_choices') {
+        if (player.teamIndex === room.buzzTeamIndex) {
+          return room;
+        }
+        const existing = room.buzzRecordsByTeam[player.teamIndex];
+        if (existing && existing.buzzPhaseId === room.buzzPhaseId) {
+          return room;
+        }
+
+        const winnerTime = room.currentPhaseWinnerTimeSec ?? room.lastBuzzTimeSec ?? 0;
+        const diffSec = Number((Math.max(0, now - (room.currentPhaseFirstBuzzAt || now)) / 1000).toFixed(2));
+        const timeSec = Number((winnerTime + diffSec).toFixed(2));
+
+        room.buzzRecordsByTeam[player.teamIndex] = {
+          playerName: player.name,
+          timeSec,
+          diffSec,
+          isWinner: false,
+          buzzPhaseId: room.buzzPhaseId,
+        };
+        room.updatedAt = now;
+        room.lastAction = {
+          id: this.nextEventId(),
+          type: 'player_buzz_late',
+          at: now,
+          playerName: player.name,
+          teamIndex: player.teamIndex,
+          timeSec,
+          diffSec,
+        };
+        return room;
+      }
+
       return room;
     }
 
@@ -784,6 +867,10 @@
         });
         return;
       }
+
+      room.buzzPhaseId = (room.buzzPhaseId || 1) + 1;
+      room.currentPhaseWinnerTimeSec = null;
+      room.currentPhaseFirstBuzzAt = null;
 
       room.phase = 'buzzing';
       room.buzzSegmentStartedAt = now;
@@ -1068,6 +1155,8 @@
         lockedTeamIndex: room.lockedTeamIndex,
         myTeamWrongChoices: myWrongChoices,
         spectatorMissLog: (isSpectator || room.phase === 'round_result') ? [...room.roundMissLog] : [],
+        buzzPhaseId: room.buzzPhaseId || 1,
+        buzzRecordsByTeam: JSON.parse(JSON.stringify(room.buzzRecordsByTeam || {})),
         buzzTeamIndex: room.buzzTeamIndex,
         buzzPlayerName: buzzPlayer ? buzzPlayer.name : null,
         remainingSeconds: room.status === 'playing' ? this.getRemainingSeconds(room) : null,
@@ -1157,3 +1246,4 @@
     QUIZ_TEAM_COLORS,
   };
 });
+
