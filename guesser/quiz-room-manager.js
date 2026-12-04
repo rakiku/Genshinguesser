@@ -15,11 +15,12 @@
 
   const DEFAULT_QUIZ_RULES = Object.freeze({
     teamCount: 2,              // 2〜6
-    kind: 'all',               // 'all' | 'data_mix' | 'data_char' | 'data_weapon' | 'variety'
-    questionCount: 10,         // 自由入力 (1〜100)
+    kind: 'all',               // 'all' | 'data_mix' | 'data_char' | 'data_weapon' | 'variety' | 'bgm'
+    questionCount: 10,         // 1〜100
     displayMode: 'typewriter', // 'typewriter' | 'instant'
-    hideQuestionOnBuzz: true,  // true (見えなくなる) | false (見える)
-    missPenalty: 0,            // 自由記入 (0以上)
+    hideQuestionOnBuzz: true,  // true | false
+    missPenalty: 0,            // 0〜100
+    lifeLimit: 0,              // 0 = 無制限, 1〜20
   });
 
   const QUIZ_TEAM_COLORS = Object.freeze([
@@ -39,11 +40,11 @@
     '👑 GG!',
   ]);
 
-  const NO_BUZZ_LIMIT_MS = 20000;     // 誰も押さない場合 20秒でタイムアップ
-  const ROUND_BUZZ_BUDGET_MS = 30000; // 1問の早押し受付累積予算 30秒
-  const ANSWER_READY_MS = 3000;       // 早押し → 「答える」自動移行 3秒
-  const ANSWER_CHOICE_MS = 7000;      // 選択肢表示 → タイムアップ 7秒
-  const ROUND_RESULT_MS = 4500;       // 問題結果表示 4.5秒
+  const NO_BUZZ_LIMIT_MS = 20000;
+  const ROUND_BUZZ_BUDGET_MS = 30000;
+  const ANSWER_READY_MS = 3000;
+  const ANSWER_CHOICE_MS = 7000;
+  const ROUND_RESULT_MS = 5000; // 5秒で自動進行
 
   function generateUUID() {
     if (typeof crypto !== 'undefined' && crypto.randomUUID) {
@@ -80,15 +81,13 @@
     return Math.round(n * 100) / 100;
   }
 
+  // 「次のうち〜」または「選択強制（showChoicesBeforeBuzz）」の問題のみ事前表示対象にする
   function detectChoiceQuestion(q) {
     if (!q) return false;
+    if (q.showChoicesBeforeBuzz) return true;
+    if (q.kind !== 'variety' && q.kind !== 'bgm') return false;
     const text = String(q.question || '');
-    return Boolean(
-      q.kind === 'variety' && (
-        q.forceChoice ||
-        /^次のうち|次の.*うち|間違っているのは|正しいのは/.test(text)
-      )
-    );
+    return /(^次のうち|次の.*うち|間違っているのは|正しいのは)/.test(text);
   }
 
   class QuizRoomManager {
@@ -107,6 +106,7 @@
         name: sanitizeName(hostName, 'プレイヤー1'),
         teamIndex: 0,
         isHost: true,
+        joinedOrder: 1,
       });
 
       const teams = Array.from({ length: 6 }, (_, i) => ({
@@ -114,16 +114,23 @@
         name: `チーム${i + 1}`,
         color: QUIZ_TEAM_COLORS[i],
         score: 0,
+        life: null,
+        eliminated: false,
+        handicapScore: 0,
+        handicapLife: 0,
+        scoreMultiplier: 1,
       }));
 
       const room = {
         code: this.generateRoomCode(),
+        epoch: 1,
         rules: normalizedRules,
         status: 'lobby',
         phase: 'lobby',
         teams,
         players: [host],
         hostKey: host.key,
+        _nextJoinOrder: 2,
 
         roundNumber: 0,
         isSuddenDeath: false,
@@ -132,6 +139,8 @@
 
         currentQuestion: null,
         lockedTeamIndex: null,
+        wrongChoicesByTeam: {},
+        roundMissLog: [],
         buzzPlayerKey: null,
         buzzTeamIndex: null,
 
@@ -191,6 +200,7 @@
         name: sanitizeName(playerName, defaultName),
         teamIndex: assignedTeam,
         isHost: false,
+        joinedOrder: room._nextJoinOrder++,
       });
 
       room.players.push(guest);
@@ -206,18 +216,18 @@
       if (idx < 0) return { deleted: false, room };
 
       const player = room.players[idx];
-      if (player.isHost) {
-        this.rooms.delete(room.code);
-        return { deleted: true, room: null };
-      }
-
       if (room.status === 'lobby') {
         room.players.splice(idx, 1);
       } else {
         player.connected = false;
         if (room.status === 'playing' && room.buzzPlayerKey === player.key) {
-          this.handleMissOrTimeout(room, player, 'left');
+          this.handleMissOrTimeout(room, player, 'left', null);
         }
+      }
+
+      if (room.players.filter(p => p.connected).length === 0) {
+        this.rooms.delete(room.code);
+        return { deleted: true, room: null };
       }
 
       room.updatedAt = this.now();
@@ -234,10 +244,147 @@
       if (room.status === 'lobby' && !player.isHost) {
         room.players = room.players.filter(p => p.key !== playerKey);
       } else if (room.status === 'playing' && room.buzzPlayerKey === player.key) {
-        this.handleMissOrTimeout(room, player, 'left');
+        this.handleMissOrTimeout(room, player, 'left', null);
       }
       room.updatedAt = this.now();
       room.lastAction = { id: this.nextEventId(), type: 'player_disconnected', at: this.now(), playerName: player.name };
+      return room;
+    }
+
+    pickNextHost(room, excludeKey) {
+      const candidates = room.players.filter(p => p.key !== excludeKey && p.connected);
+      if (candidates.length === 0) return null;
+      candidates.sort((a, b) => {
+        const aPlay = a.teamIndex >= 0 ? 0 : 1;
+        const bPlay = b.teamIndex >= 0 ? 0 : 1;
+        if (aPlay !== bPlay) return aPlay - bPlay;
+        return (a.joinedOrder || 0) - (b.joinedOrder || 0);
+      });
+      return candidates[0];
+    }
+
+    transferHost({ code, playerKey, targetPlayerId }) {
+      const room = this.requireRoom(code);
+      const currentHost = this.requirePlayer(room, playerKey);
+      if (!currentHost.isHost) throw new Error('ホスト権限を譲れるのは現在のホストのみです。');
+
+      const target = room.players.find(p => p.id === targetPlayerId && p.connected);
+      if (!target) throw new Error('譲渡先のプレイヤーが見つかりません。');
+      if (target.key === currentHost.key) throw new Error('自分自身には譲渡できません。');
+
+      currentHost.isHost = false;
+      target.isHost = true;
+      room.hostKey = target.key;
+      room.epoch = (room.epoch || 1) + 1;
+      room.updatedAt = this.now();
+      room.lastAction = {
+        id: this.nextEventId(),
+        type: 'host_transferred',
+        at: this.now(),
+        newHostName: target.name,
+      };
+      return { room, newHostKey: target.key, newHostId: target.id, newEpoch: room.epoch };
+    }
+
+    exportRoomState(code) {
+      const room = this.requireRoom(code);
+      const now = this.now();
+      return {
+        code: room.code,
+        epoch: room.epoch || 1,
+        rules: { ...room.rules },
+        status: room.status,
+        phase: room.phase,
+        teams: room.teams.map(t => ({ ...t, color: { ...t.color } })),
+        players: room.players.map(p => ({ ...p })),
+        hostKey: room.hostKey,
+        _nextJoinOrder: room._nextJoinOrder,
+
+        roundNumber: room.roundNumber,
+        isSuddenDeath: room.isSuddenDeath,
+        suddenDeathTeamIndices: [...room.suddenDeathTeamIndices],
+        usedQuestionKeys: Array.from(room.usedQuestionKeys || []),
+
+        currentQuestion: room.currentQuestion ? JSON.parse(JSON.stringify(room.currentQuestion)) : null,
+        lockedTeamIndex: room.lockedTeamIndex,
+        wrongChoicesByTeam: JSON.parse(JSON.stringify(room.wrongChoicesByTeam || {})),
+        roundMissLog: [...(room.roundMissLog || [])],
+        buzzPlayerKey: room.buzzPlayerKey,
+        buzzTeamIndex: room.buzzTeamIndex,
+
+        roundBuzzBudgetMs: room.roundBuzzBudgetMs,
+        roundBuzzElapsedMs: room.roundBuzzElapsedMs,
+        buzzSegmentElapsedMs: room.phase === 'buzzing' ? Math.max(0, now - (room.buzzSegmentStartedAt || now)) : 0,
+        lastBuzzTimeSec: room.lastBuzzTimeSec,
+
+        revealBaseCount: room.revealBaseCount,
+        revealCharsPerSec: room.revealCharsPerSec,
+        revealSegmentElapsedMs: room.phase === 'buzzing' ? Math.max(0, now - (room.revealSegmentStartedAt || now)) : 0,
+
+        remainingMs: room.phaseEndsAt ? Math.max(0, room.phaseEndsAt - now) : null,
+        roundResult: room.roundResult ? { ...room.roundResult } : null,
+        history: [...(room.history || [])],
+        stamps: [...(room.stamps || [])],
+        winnerTeamIndex: room.winnerTeamIndex,
+        createdAt: room.createdAt,
+      };
+    }
+
+    importRoomState(state, myPlayerKey, nextEpoch) {
+      const now = this.now();
+      const players = (state.players || []).map(p => ({
+        ...p,
+        isHost: p.key === myPlayerKey,
+        connected: p.key === myPlayerKey ? true : p.connected,
+      }));
+
+      const room = {
+        code: state.code,
+        epoch: nextEpoch || state.epoch || 1,
+        rules: this.normalizeRules(state.rules),
+        status: state.status,
+        phase: state.phase,
+        teams: (state.teams || []).map(t => ({ ...t })),
+        players,
+        hostKey: myPlayerKey,
+        _nextJoinOrder: state._nextJoinOrder || players.length + 1,
+
+        roundNumber: state.roundNumber || 0,
+        isSuddenDeath: Boolean(state.isSuddenDeath),
+        suddenDeathTeamIndices: [...(state.suddenDeathTeamIndices || [])],
+        usedQuestionKeys: new Set(state.usedQuestionKeys || []),
+
+        currentQuestion: state.currentQuestion || null,
+        lockedTeamIndex: state.lockedTeamIndex ?? null,
+        wrongChoicesByTeam: state.wrongChoicesByTeam || {},
+        roundMissLog: state.roundMissLog || [],
+        buzzPlayerKey: state.buzzPlayerKey || null,
+        buzzTeamIndex: state.buzzTeamIndex ?? null,
+
+        roundBuzzBudgetMs: state.roundBuzzBudgetMs ?? ROUND_BUZZ_BUDGET_MS,
+        roundBuzzElapsedMs: state.roundBuzzElapsedMs ?? 0,
+        buzzSegmentStartedAt: now - (state.buzzSegmentElapsedMs || 0),
+        lastBuzzTimeSec: state.lastBuzzTimeSec ?? null,
+
+        revealBaseCount: state.revealBaseCount || 1,
+        revealCharsPerSec: state.revealCharsPerSec || 9,
+        revealSegmentStartedAt: now - (state.revealSegmentElapsedMs || 0),
+
+        phaseEndsAt: state.remainingMs !== null && state.remainingMs !== undefined
+          ? now + Math.max(500, state.remainingMs)
+          : null,
+        lastTimerSecond: null,
+        roundResult: state.roundResult || null,
+        history: state.history || [],
+        stamps: state.stamps || [],
+        winnerTeamIndex: state.winnerTeamIndex ?? null,
+
+        createdAt: state.createdAt || now,
+        updatedAt: now,
+        lastAction: { id: this.nextEventId(), type: 'host_migrated', at: now },
+      };
+
+      this.rooms.set(room.code, room);
       return room;
     }
 
@@ -265,6 +412,27 @@
       room.teams[tIdx].name = nextName;
       room.updatedAt = this.now();
       room.lastAction = { id: this.nextEventId(), type: 'team_renamed', at: this.now(), teamIndex: tIdx, name: nextName };
+      return room;
+    }
+
+    setTeamHandicap({ code, playerKey, teamIndex, handicapScore, handicapLife, scoreMultiplier }) {
+      const room = this.requireRoom(code);
+      const player = this.requirePlayer(room, playerKey);
+      if (!player.isHost) throw new Error('ハンデを設定できるのはホストのみです。');
+      if (room.status !== 'lobby') throw new Error('ハンデはロビー待機中のみ変更できます。');
+
+      const tIdx = Number(teamIndex);
+      if (!Number.isInteger(tIdx) || tIdx < 0 || tIdx >= room.rules.teamCount) {
+        throw new Error('無効なチームです。');
+      }
+
+      const team = room.teams[tIdx];
+      team.handicapScore = roundScore(clampNumber(handicapScore, -50, 50, team.handicapScore || 0));
+      team.handicapLife = Math.round(clampNumber(handicapLife, -5, 10, team.handicapLife || 0));
+      team.scoreMultiplier = roundScore(clampNumber(scoreMultiplier, 0.1, 10, team.scoreMultiplier || 1));
+
+      room.updatedAt = this.now();
+      room.lastAction = { id: this.nextEventId(), type: 'handicap_updated', at: this.now(), teamIndex: tIdx };
       return room;
     }
 
@@ -351,7 +519,13 @@
       room.history = [];
       room.winnerTeamIndex = null;
 
-      room.teams.forEach(t => { t.score = 0; });
+      room.teams.forEach(t => {
+        t.score = t.handicapScore || 0;
+        t.life = room.rules.lifeLimit > 0
+          ? Math.max(1, room.rules.lifeLimit + (t.handicapLife || 0))
+          : null;
+        t.eliminated = false;
+      });
       room.players.forEach(p => {
         p.score = 0;
         p.correctCount = 0;
@@ -372,6 +546,8 @@
       room.phase = 'lobby';
       room.currentQuestion = null;
       room.lockedTeamIndex = null;
+      room.wrongChoicesByTeam = {};
+      room.roundMissLog = [];
       room.buzzPlayerKey = null;
       room.buzzTeamIndex = null;
       room.phaseEndsAt = null;
@@ -380,6 +556,10 @@
       room.isSuddenDeath = false;
       room.suddenDeathTeamIndices = [];
       room.winnerTeamIndex = null;
+      room.teams.forEach(t => {
+        t.eliminated = false;
+        t.life = null;
+      });
       room.updatedAt = this.now();
       room.lastAction = { id: this.nextEventId(), type: 'returned_to_lobby', at: this.now() };
       return room;
@@ -387,7 +567,7 @@
 
     startNextRound(room, actionType = 'round_started') {
       const q = this.questionGenerator(room.rules, room.usedQuestionKeys);
-      if (!q) throw new Error('問題の生成に失敗しました。');
+      if (!q) throw new Error('問題の生成に失敗しました（選択中のジャンルの問題が不足している可能性があります）。');
       if (q.uniqueKey) room.usedQuestionKeys.add(q.uniqueKey);
 
       q.isChoiceQuestion = detectChoiceQuestion(q);
@@ -401,6 +581,8 @@
       room.roundNumber += 1;
       room.currentQuestion = q;
       room.lockedTeamIndex = null;
+      room.wrongChoicesByTeam = {};
+      room.roundMissLog = [];
       room.buzzPlayerKey = null;
       room.buzzTeamIndex = null;
       room.roundResult = null;
@@ -434,6 +616,9 @@
       const player = this.requirePlayer(room, playerKey);
       if (player.teamIndex < 0 || player.teamIndex >= room.rules.teamCount) {
         throw new Error('観戦者は早押しに参加できません。');
+      }
+      if (room.teams[player.teamIndex]?.eliminated) {
+        throw new Error('ライフ0で脱落したため早押しできません。');
       }
       if (room.isSuddenDeath && !room.suddenDeathTeamIndices.includes(player.teamIndex)) {
         throw new Error('サドンデス対象外のチームのため回答できません。');
@@ -508,10 +693,17 @@
       const trimmed = String(answerText || '').trim();
       if (!trimmed) throw new Error('選択肢を選んでください。');
 
+      const team = room.teams[player.teamIndex];
+      const wrongList = room.wrongChoicesByTeam[player.teamIndex] || [];
+      if (wrongList.includes(trimmed)) {
+        throw new Error('この選択肢はすでにチーム内で誤答済みのため選べません。');
+      }
+
       const isCorrect = this.answerChecker(room.currentQuestion, trimmed, 'easy');
       if (isCorrect) {
-        room.teams[player.teamIndex].score = roundScore(room.teams[player.teamIndex].score + 1);
-        player.score = roundScore(player.score + 1);
+        const gain = roundScore(1 * (team.scoreMultiplier || 1));
+        team.score = roundScore(team.score + gain);
+        player.score = roundScore(player.score + gain);
         player.correctCount += 1;
 
         this.completeRound(room, {
@@ -522,23 +714,65 @@
           reason: 'correct',
         });
       } else {
-        this.handleMissOrTimeout(room, player, 'wrong');
+        this.handleMissOrTimeout(room, player, 'wrong', trimmed);
       }
       return { room, isCorrect };
     }
 
-    handleMissOrTimeout(room, player, missReason) {
+    handleMissOrTimeout(room, player, missReason, selectedChoice = null) {
       const now = this.now();
+      const tIdx = player.teamIndex;
+      const team = tIdx >= 0 ? room.teams[tIdx] : null;
       const penalty = room.rules.missPenalty || 0;
-      if (penalty > 0 && player.teamIndex >= 0) {
-        room.teams[player.teamIndex].score = roundScore(room.teams[player.teamIndex].score - penalty);
+
+      if (team && penalty > 0) {
+        team.score = roundScore(team.score - penalty);
         player.score = roundScore(player.score - penalty);
       }
       player.missCount += 1;
 
-      room.lockedTeamIndex = player.teamIndex;
+      if (team && selectedChoice) {
+        if (!room.wrongChoicesByTeam[tIdx]) room.wrongChoicesByTeam[tIdx] = [];
+        if (!room.wrongChoicesByTeam[tIdx].includes(selectedChoice)) {
+          room.wrongChoicesByTeam[tIdx].push(selectedChoice);
+        }
+      }
+
+      if (team) {
+        room.roundMissLog.push({
+          teamIndex: tIdx,
+          teamName: team.name,
+          playerName: player.name,
+          choice: selectedChoice || null,
+          reason: missReason,
+        });
+      }
+
+      let eliminatedNow = false;
+      if (team && room.rules.lifeLimit > 0) {
+        team.life = Math.max(0, (team.life ?? room.rules.lifeLimit) - 1);
+        if (team.life === 0) {
+          team.eliminated = true;
+          eliminatedNow = true;
+        }
+      }
+
+      room.lockedTeamIndex = tIdx;
       room.buzzPlayerKey = null;
       room.buzzTeamIndex = null;
+
+      const activeTeams = room.teams.slice(0, room.rules.teamCount);
+      const aliveTeams = activeTeams.filter(t => !t.eliminated);
+      if (room.rules.lifeLimit > 0 && aliveTeams.length <= 1) {
+        this.completeRound(room, {
+          winnerPlayerKey: null,
+          winnerName: null,
+          winnerTeamIndex: null,
+          buzzTimeSec: null,
+          reason: 'elimination_end',
+        });
+        return;
+      }
 
       if (room.roundBuzzBudgetMs <= 300) {
         this.completeRound(room, {
@@ -562,7 +796,8 @@
         type: missReason === 'answer_timeout' ? 'answer_timeout' : 'player_wrong',
         at: now,
         playerName: player.name,
-        teamIndex: player.teamIndex,
+        teamIndex: tIdx,
+        eliminatedNow,
       };
     }
 
@@ -575,6 +810,7 @@
         question: q.question,
         answer: q.answer,
         explanation: q.explanation || `正解は「${q.answer}」です。`,
+        media: q.media ? { ...q.media } : null,
         winnerTeamIndex: info.winnerTeamIndex ?? null,
         winnerTeamName: info.winnerTeamIndex !== null && info.winnerTeamIndex !== undefined
           ? room.teams[info.winnerTeamIndex].name
@@ -601,17 +837,28 @@
       };
     }
 
-    advanceAfterResult({ code, playerKey }) {
+    advanceAfterResult({ code }) {
       const room = this.requireRoom(code);
-      if (playerKey) {
-        const player = this.requirePlayer(room, playerKey);
-        if (!player.isHost) throw new Error('次の問題へ手動スキップできるのはホストのみです。');
-      }
       if (room.status !== 'playing' || room.phase !== 'round_result') return room;
 
-      const eligibleIndices = room.isSuddenDeath
+      const activeTeams = room.teams.slice(0, room.rules.teamCount);
+      if (room.rules.lifeLimit > 0) {
+        const aliveTeams = activeTeams.filter(t => !t.eliminated);
+        if (aliveTeams.length === 1) {
+          this.finishGame(room, aliveTeams[0].index);
+          return room;
+        }
+        if (aliveTeams.length === 0) {
+          const sorted = [...activeTeams].sort((a, b) => b.score - a.score || a.index - b.index);
+          this.finishGame(room, sorted[0].index);
+          return room;
+        }
+      }
+
+      const eligibleIndices = (room.isSuddenDeath
         ? [...room.suddenDeathTeamIndices]
-        : Array.from({ length: room.rules.teamCount }, (_, i) => i);
+        : Array.from({ length: room.rules.teamCount }, (_, i) => i)
+      ).filter(i => !room.teams[i].eliminated);
 
       if (room.roundNumber >= room.rules.questionCount) {
         const maxScore = Math.max(...eligibleIndices.map(i => room.teams[i].score));
@@ -691,7 +938,7 @@
       if (room.phase === 'answering_choices') {
         const player = room.players.find(p => p.key === room.buzzPlayerKey);
         if (player) {
-          this.handleMissOrTimeout(room, player, 'answer_timeout');
+          this.handleMissOrTimeout(room, player, 'answer_timeout', null);
         } else {
           this.completeRound(room, { reason: 'timeout' });
         }
@@ -729,17 +976,16 @@
       const room = typeof codeOrRoom === 'string' ? this.requireRoom(codeOrRoom) : codeOrRoom;
       const now = this.now();
       const viewer = room.players.find(p => p.key === viewerPlayerKey) || null;
-      const isSpectator = viewer ? viewer.teamIndex === -1 : false;
+      const viewerTeam = viewer && viewer.teamIndex >= 0 ? room.teams[viewer.teamIndex] : null;
+      const isSpectator = viewer ? (viewer.teamIndex === -1 || Boolean(room.status === 'playing' && viewerTeam?.eliminated)) : false;
       const isAnsweringPhase = room.phase === 'answering_ready' || room.phase === 'answering_choices';
       const isAnsweringSelf = room.phase === 'answering_choices' && room.buzzPlayerKey === viewerPlayerKey;
       const isChoiceQuestion = Boolean(room.currentQuestion && room.currentQuestion.isChoiceQuestion);
 
-      // 観戦者 および 「次のうち〜」等の選択問題では、早押し後も問題文を隠さない
       const hideQuestionNow = Boolean(
         room.rules.hideQuestionOnBuzz && isAnsweringPhase && !isSpectator && !isChoiceQuestion
       );
 
-      // 選択肢を渡す対象：解答者本人、観戦者（解答フェイズ）、または選択問題出題中
       const canReceiveChoices =
         isAnsweringSelf ||
         (isSpectator && isAnsweringPhase) ||
@@ -759,6 +1005,11 @@
             ? Math.max(0, now - (room.revealSegmentStartedAt || now))
             : 0,
           hintIcons: hideQuestionNow ? [] : (q.hintIcons || []),
+          media: q.media ? {
+            imageUrl: hideQuestionNow ? '' : (q.media.imageUrl || ''),
+            videoUrl: hideQuestionNow ? '' : (q.media.videoUrl || ''),
+            audioUrl: q.media.audioUrl || '',
+          } : null,
           choices: canReceiveChoices ? [...(q.choices || [])] : [],
           choiceDetails: canReceiveChoices ? (q.choiceDetails || []).map(c => ({ ...c })) : [],
         };
@@ -769,13 +1020,23 @@
         name: t.name,
         color: t.color,
         score: t.score,
+        life: t.life,
+        eliminated: Boolean(t.eliminated),
+        handicapScore: t.handicapScore || 0,
+        handicapLife: t.handicapLife || 0,
+        scoreMultiplier: t.scoreMultiplier || 1,
         memberCount: room.players.filter(p => p.teamIndex === t.index).length,
       }));
 
       const buzzPlayer = room.players.find(p => p.key === room.buzzPlayerKey) || null;
+      const myWrongChoices = viewer && viewer.teamIndex >= 0
+        ? [...(room.wrongChoicesByTeam[viewer.teamIndex] || [])]
+        : [];
+      const nextAutoHost = this.pickNextHost(room, room.hostKey);
 
       return {
         roomCode: room.code,
+        epoch: room.epoch || 1,
         status: room.status,
         phase: room.phase,
         rules: { ...room.rules },
@@ -789,6 +1050,7 @@
           teamIndex: p.teamIndex,
           isHost: p.isHost,
           connected: p.connected,
+          joinedOrder: p.joinedOrder || 0,
           score: p.score,
           correctCount: p.correctCount,
           missCount: p.missCount,
@@ -799,9 +1061,13 @@
           name: viewer.name,
           teamIndex: viewer.teamIndex,
           isHost: viewer.isHost,
+          isSpectator,
           isBuzzing: room.buzzPlayerKey === viewer.key,
         } : null,
+        nextAutoHostId: nextAutoHost ? nextAutoHost.id : null,
         lockedTeamIndex: room.lockedTeamIndex,
+        myTeamWrongChoices: myWrongChoices,
+        spectatorMissLog: (isSpectator || room.phase === 'round_result') ? [...room.roundMissLog] : [],
         buzzTeamIndex: room.buzzTeamIndex,
         buzzPlayerName: buzzPlayer ? buzzPlayer.name : null,
         remainingSeconds: room.status === 'playing' ? this.getRemainingSeconds(room) : null,
@@ -830,11 +1096,12 @@
       const displayMode = r.displayMode === 'instant' ? 'instant' : 'typewriter';
       const hideQuestionOnBuzz = r.hideQuestionOnBuzz === undefined ? true : Boolean(r.hideQuestionOnBuzz);
       const missPenalty = roundScore(clampNumber(r.missPenalty, 0, 100, DEFAULT_QUIZ_RULES.missPenalty));
+      const lifeLimit = Math.round(clampNumber(r.lifeLimit, 0, 20, DEFAULT_QUIZ_RULES.lifeLimit));
 
-      return { teamCount, kind, questionCount, displayMode, hideQuestionOnBuzz, missPenalty };
+      return { teamCount, kind, questionCount, displayMode, hideQuestionOnBuzz, missPenalty, lifeLimit };
     }
 
-    createPlayer({ name, teamIndex, isHost }) {
+    createPlayer({ name, teamIndex, isHost, joinedOrder }) {
       const key = generateUUID();
       return {
         id: key.slice(0, 8),
@@ -843,6 +1110,7 @@
         teamIndex,
         isHost: !!isHost,
         connected: true,
+        joinedOrder: joinedOrder || 1,
         score: 0,
         correctCount: 0,
         missCount: 0,
