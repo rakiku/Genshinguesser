@@ -1,11 +1,12 @@
 'use strict';
 
 /**
- * quiz-versus.js — 対抗早押しクイズ UI・文字送り・効果音制御
+ * quiz-versus.js — 対抗早押しクイズ UI・文字送り・メディア制御・効果音制御
  */
 
 (function () {
   const LS_MUTE_KEY = 'genshin-quiz-versus-muted';
+  const LS_STREAMER_KEY = 'genshin-quiz-versus-streamer';
   const LS_NAME_KEY = 'genshin-quiz-versus-name';
   const LS_SESSION_PREFIX = 'genshin-quiz-versus-session-';
 
@@ -13,9 +14,11 @@
   let typewriterRaf = null;
   let lastActionSeenId = 0;
   let isMuted = localStorage.getItem(LS_MUTE_KEY) === '1';
+  let isStreamerMode = localStorage.getItem(LS_STREAMER_KEY) === '1';
+  let currentMediaKey = '';
 
   // -------------------------------------------------------------------------
-  // 効果音 (Web Audio API — 外部ファイル不要)
+  // 効果音 (Web Audio API)
   // -------------------------------------------------------------------------
   const QuizSFX = {
     ctx: null,
@@ -82,12 +85,20 @@
   function initQuizVersus() {
     if (!window.QuizMultiplayer) return;
 
+    window.QuizMultiplayer.setQuestionCallbacks(generateQuestionForRoom, checkAnswerForRoom);
     window.QuizMultiplayer.init({
       onRoomState: handleRoomState,
       onTimer: handleTimerUpdate,
       onPhaseChanged: handlePhaseChanged,
-      onStamp: () => renderStamps(),
+      onStamp: entry => appendStampAndRender(entry),
+      onHostMigrated: ({ becameHost }) => {
+        showNotice(
+          becameHost ? '👑 あなたが新しいホストを引き継ぎました！' : '👑 ホストが交代しました。ゲームを続行します。',
+          'info'
+        );
+      },
       onDisconnect: () => {
+        stopVersusMedia();
         showNotice('ホストとの接続が切断されました。', 'error');
       },
       onError: err => {
@@ -97,6 +108,7 @@
 
     bindVersusEvents();
     syncMuteButtons();
+    syncStreamerUI();
 
     const savedName = localStorage.getItem(LS_NAME_KEY);
     if (savedName) {
@@ -168,18 +180,29 @@
       navigator.clipboard.writeText(url.toString()).then(() => flashBtn('qvCopyInviteBtn', 'リンクコピー完了！'));
     });
 
-    document.getElementById('qvLeaveRoomBtn')?.addEventListener('click', () => {
+    const handleLeave = async () => {
       if (!confirm('ルームから退出しますか？')) return;
-      window.QuizMultiplayer.leaveRoom();
+      stopVersusMedia();
+      await window.QuizMultiplayer.leaveRoom();
       currentSnap = null;
       showVersusScreen('entry');
-    });
+    };
+    document.getElementById('qvLeaveRoomBtn')?.addEventListener('click', handleLeave);
+    document.getElementById('qvLeavePlayBtn')?.addEventListener('click', handleLeave);
 
     document.querySelectorAll('.qv-mute-btn').forEach(btn => {
       btn.addEventListener('click', () => {
         isMuted = !isMuted;
         localStorage.setItem(LS_MUTE_KEY, isMuted ? '1' : '0');
         syncMuteButtons();
+      });
+    });
+
+    document.querySelectorAll('.qv-streamer-btn').forEach(btn => {
+      btn.addEventListener('click', () => {
+        isStreamerMode = !isStreamerMode;
+        localStorage.setItem(LS_STREAMER_KEY, isStreamerMode ? '1' : '0');
+        syncStreamerUI();
       });
     });
 
@@ -195,7 +218,10 @@
       }
     });
 
-    const ruleIds = ['qvRuleTeamCount', 'qvRuleKind', 'qvRuleQuestionCount', 'qvRuleDisplayMode', 'qvRuleHideQuestion', 'qvRulePenalty'];
+    const ruleIds = [
+      'qvRuleTeamCount', 'qvRuleKind', 'qvRuleQuestionCount',
+      'qvRuleDisplayMode', 'qvRuleHideQuestion', 'qvRulePenalty', 'qvRuleLifeLimit',
+    ];
     ruleIds.forEach(id => {
       document.getElementById(id)?.addEventListener('change', pushHostRules);
     });
@@ -217,17 +243,22 @@
       }
     });
 
-    document.getElementById('qvBuzzBtn')?.addEventListener('click', triggerBuzz);
-    document.getElementById('qvReadyBtn')?.addEventListener('click', async () => {
+    document.getElementById('qvHostTransferPlayBtn')?.addEventListener('click', async () => {
+      const sel = document.getElementById('qvHostTransferSelect');
+      const targetId = sel?.value;
+      if (!targetId) return;
+      if (!confirm('選択したプレイヤーにホスト権限を譲りますか？')) return;
       try {
-        await window.QuizMultiplayer.confirmAnswerReady();
+        await window.QuizMultiplayer.transferHost(targetId);
       } catch (e) {
         showNotice(e.message, 'error');
       }
     });
-    document.getElementById('qvNextRoundBtn')?.addEventListener('click', async () => {
+
+    document.getElementById('qvBuzzBtn')?.addEventListener('click', triggerBuzz);
+    document.getElementById('qvReadyBtn')?.addEventListener('click', async () => {
       try {
-        await window.QuizMultiplayer.advanceAfterResult();
+        await window.QuizMultiplayer.confirmAnswerReady();
       } catch (e) {
         showNotice(e.message, 'error');
       }
@@ -295,6 +326,7 @@
 
   function generateQuestionForRoom(rules, usedKeys) {
     const varietyList = getVarietyList();
+    const bgmList = varietyList.filter(v => Boolean(v.audioUrl));
     let kind = rules.kind;
 
     if (kind === 'all') {
@@ -303,6 +335,32 @@
     }
     if (kind === 'variety' && varietyList.length === 0) {
       kind = 'data_mix';
+    }
+
+    if (kind === 'bgm') {
+      if (bgmList.length === 0) return null;
+      let candidates = bgmList.filter(v => !usedKeys.has(`bgm:${v.id || v.question}`));
+      if (candidates.length === 0) candidates = bgmList;
+      const v = candidates[Math.floor(Math.random() * candidates.length)];
+      const dummies = (v.dummyChoices || []).filter(Boolean).slice(0, 3);
+      return {
+        uniqueKey: `bgm:${v.id || v.question}`,
+        kind: 'bgm',
+        question: v.question,
+        answer: v.answer,
+        showChoicesBeforeBuzz: Boolean(v.showChoicesBeforeBuzz),
+        acceptAnswers: v.acceptAnswers || [],
+        choices: shuffle([v.answer, ...dummies]),
+        choiceDetails: [],
+        hintIcons: [],
+        media: {
+          imageUrl: v.imageUrl || '',
+          audioUrl: v.audioUrl || '',
+          videoUrl: v.videoUrl || '',
+          isSilhouette: false,
+        },
+        explanation: v.explanation || `正解は「${v.answer}」です。`,
+      };
     }
 
     if (kind === 'variety') {
@@ -315,10 +373,17 @@
         kind: 'variety',
         question: v.question,
         answer: v.answer,
+        showChoicesBeforeBuzz: Boolean(v.showChoicesBeforeBuzz),
         acceptAnswers: v.acceptAnswers || [],
         choices: shuffle([v.answer, ...dummies]),
         choiceDetails: [],
         hintIcons: [],
+        media: (v.imageUrl || v.audioUrl || v.videoUrl) ? {
+          imageUrl: v.imageUrl || '',
+          audioUrl: v.audioUrl || '',
+          videoUrl: v.videoUrl || '',
+          isSilhouette: false,
+        } : null,
         explanation: v.explanation || `正解は「${v.answer}」です。`,
       };
     }
@@ -327,6 +392,7 @@
       data_mix: 'mix',
       data_char: 'character',
       data_weapon: 'weapon',
+      data_silhouette: 'silhouette',
     };
     const dataGenre = genreMap[kind] || 'mix';
 
@@ -411,6 +477,10 @@
     const missPenalty = Math.max(0, Math.min(100, Number(pInput?.value || 0) || 0));
     if (pInput) pInput.value = String(missPenalty);
 
+    const lInput = document.getElementById('qvRuleLifeLimit');
+    const lifeLimit = Math.max(0, Math.min(20, Math.round(Number(lInput?.value || 0) || 0)));
+    if (lInput) lInput.value = String(lifeLimit);
+
     try {
       await window.QuizMultiplayer.updateRules({
         teamCount,
@@ -419,6 +489,7 @@
         displayMode,
         hideQuestionOnBuzz,
         missPenalty,
+        lifeLimit,
       });
     } catch (e) {
       showNotice(e.message, 'error');
@@ -442,7 +513,6 @@
   function handleRoomState(snap) {
     if (!snap) return;
     currentSnap = snap;
-    clearNotice();
 
     if (snap.lastAction && snap.lastAction.id > lastActionSeenId) {
       lastActionSeenId = snap.lastAction.id;
@@ -451,6 +521,7 @@
 
     if (snap.status === 'lobby') {
       stopTypewriter();
+      stopVersusMedia();
       showVersusScreen('lobby');
       renderLobby(snap);
     } else if (snap.status === 'playing') {
@@ -458,6 +529,7 @@
       renderPlay(snap);
     } else if (snap.status === 'finished') {
       stopTypewriter();
+      stopVersusMedia();
       showVersusScreen('result');
       renderResult(snap);
     }
@@ -494,6 +566,11 @@
     currentSnap.remainingSeconds = payload.remainingSeconds;
     const el = document.getElementById('qvTimerText');
     if (el) el.textContent = `残り ${payload.remainingSeconds} 秒`;
+
+    if (currentSnap.phase === 'round_result') {
+      const cd = document.getElementById('qvResultCountdown');
+      if (cd) cd.textContent = `あと ${payload.remainingSeconds} 秒で自動進行します…`;
+    }
   }
 
   function showVersusScreen(name) {
@@ -508,8 +585,7 @@
   // -------------------------------------------------------------------------
   function renderLobby(snap) {
     const isHost = !!snap.self?.isHost;
-    const codeEl = document.getElementById('qvRoomCodeDisplay');
-    if (codeEl) codeEl.textContent = snap.roomCode;
+    syncStreamerUI();
 
     const selfInput = document.getElementById('qvSelfNameInput');
     if (selfInput && document.activeElement !== selfInput && snap.self) {
@@ -523,6 +599,7 @@
       ['qvRuleDisplayMode', snap.rules.displayMode],
       ['qvRuleHideQuestion', snap.rules.hideQuestionOnBuzz ? 'hide' : 'show'],
       ['qvRulePenalty', String(snap.rules.missPenalty)],
+      ['qvRuleLifeLimit', String(snap.rules.lifeLimit || 0)],
     ];
     ruleFields.forEach(([id, val]) => {
       const el = document.getElementById(id);
@@ -577,6 +654,40 @@
           header.appendChild(title);
         }
 
+        // ハンデ設定欄（初期pt・ライフ増減・獲得倍率）
+        const handicapBox = document.createElement('div');
+        handicapBox.className = 'qv-handicap-box';
+
+        const makeHField = (labelText, val, min, max, step, onChange) => {
+          const lbl = document.createElement('label');
+          lbl.className = 'qv-handicap-field';
+          lbl.textContent = labelText;
+          const inp = document.createElement('input');
+          inp.type = 'number';
+          inp.value = String(val);
+          inp.min = String(min);
+          inp.max = String(max);
+          inp.step = String(step);
+          inp.disabled = !isHost;
+          inp.onchange = () => onChange(Number(inp.value));
+          lbl.appendChild(inp);
+          return { lbl, inp };
+        };
+
+        const fScore = makeHField('初期pt', team.handicapScore || 0, -50, 50, 0.5, v => {
+          window.QuizMultiplayer.setTeamHandicap(team.index, v, fLife.inp.value, fMult.inp.value)
+            .catch(e => showNotice(e.message, 'error'));
+        });
+        const fLife = makeHField('ﾗｲﾌ±', team.handicapLife || 0, -5, 10, 1, v => {
+          window.QuizMultiplayer.setTeamHandicap(team.index, fScore.inp.value, v, fMult.inp.value)
+            .catch(e => showNotice(e.message, 'error'));
+        });
+        const fMult = makeHField('倍率×', team.scoreMultiplier || 1, 0.1, 10, 0.5, v => {
+          window.QuizMultiplayer.setTeamHandicap(team.index, fScore.inp.value, fLife.inp.value, v)
+            .catch(e => showNotice(e.message, 'error'));
+        });
+        handicapBox.append(fScore.lbl, fLife.lbl, fMult.lbl);
+
         const memberList = document.createElement('div');
         memberList.className = 'qv-member-list';
         if (members.length === 0) {
@@ -586,10 +697,7 @@
           memberList.appendChild(empty);
         } else {
           members.forEach(m => {
-            const chip = document.createElement('span');
-            chip.className = `qv-member-chip ${m.isSelf ? 'self' : ''}`;
-            chip.textContent = `${m.isHost ? '👑 ' : ''}${m.name}${m.isSelf ? ' (あなた)' : ''}`;
-            memberList.appendChild(chip);
+            memberList.appendChild(buildMemberChip(m, isHost));
           });
         }
 
@@ -602,10 +710,11 @@
           window.QuizMultiplayer.moveTeam(team.index).catch(e => showNotice(e.message, 'error'));
         };
 
-        card.append(header, memberList, joinBtn);
+        card.append(header, handicapBox, memberList, joinBtn);
         grid.appendChild(card);
       });
 
+      // 観戦カード
       const specs = snap.players.filter(p => p.teamIndex === -1);
       const isSpec = snap.self?.teamIndex === -1;
       const specCard = document.createElement('div');
@@ -617,12 +726,7 @@
       if (specs.length === 0) {
         specList.innerHTML = `<span class="qv-empty-seat">観戦者なし</span>`;
       } else {
-        specs.forEach(m => {
-          const chip = document.createElement('span');
-          chip.className = `qv-member-chip ${m.isSelf ? 'self' : ''}`;
-          chip.textContent = `${m.isHost ? '👑 ' : ''}${m.name}${m.isSelf ? ' (あなた)' : ''}`;
-          specList.appendChild(chip);
-        });
+        specs.forEach(m => specList.appendChild(buildMemberChip(m, isHost)));
       }
 
       const specBtn = document.createElement('button');
@@ -640,15 +744,41 @@
     const startBtn = document.getElementById('qvStartGameBtn');
     if (startBtn && isHost) {
       const allReady = snap.teams.every(t => t.memberCount >= 1);
-      startBtn.disabled = !allReady;
-      startBtn.textContent = allReady ? '🎮 早押しクイズ開始！' : '全チームに1人以上必要です';
+      const hasBgmError = snap.rules.kind === 'bgm' && getVarietyList().filter(v => v.audioUrl).length === 0;
+      startBtn.disabled = !allReady || hasBgmError;
+      if (hasBgmError) startBtn.textContent = 'BGMクイズ問題が未登録です';
+      else startBtn.textContent = allReady ? '🎮 早押しクイズ開始！' : '全チームに1人以上必要です';
     }
+  }
+
+  function buildMemberChip(m, isHost) {
+    const chip = document.createElement('span');
+    chip.className = `qv-member-chip ${m.isSelf ? 'self' : ''}`;
+    const label = document.createElement('span');
+    label.textContent = `${m.isHost ? '👑 ' : ''}${m.name}${m.isSelf ? ' (あなた)' : ''}`;
+    chip.appendChild(label);
+
+    if (isHost && !m.isSelf && m.connected) {
+      const trBtn = document.createElement('button');
+      trBtn.type = 'button';
+      trBtn.className = 'qv-transfer-chip-btn';
+      trBtn.title = 'この人にホストを譲る';
+      trBtn.textContent = '👑譲る';
+      trBtn.onclick = () => {
+        if (!confirm(`${m.name} さんにホストを譲りますか？`)) return;
+        window.QuizMultiplayer.transferHost(m.id).catch(e => showNotice(e.message, 'error'));
+      };
+      chip.appendChild(trBtn);
+    }
+    return chip;
   }
 
   // -------------------------------------------------------------------------
   // プレイ画面描画
   // -------------------------------------------------------------------------
   function renderPlay(snap) {
+    syncStreamerUI();
+
     const roundLabel = snap.isSuddenDeath
       ? `🔥 サドンデス 第${snap.roundNumber - snap.rules.questionCount}問`
       : `第 ${snap.roundNumber} / ${snap.rules.questionCount} 問`;
@@ -666,6 +796,28 @@
     const timerText = document.getElementById('qvTimerText');
     if (timerText) timerText.textContent = `残り ${snap.remainingSeconds ?? 0} 秒`;
 
+    // 試合中のホスト譲渡バー
+    const hostBar = document.getElementById('qvHostPlayBar');
+    const hostSel = document.getElementById('qvHostTransferSelect');
+    if (hostBar && hostSel) {
+      const others = snap.players.filter(p => !p.isSelf && p.connected);
+      if (snap.self?.isHost && others.length > 0) {
+        const prevVal = hostSel.value;
+        hostSel.innerHTML = '';
+        others.forEach(p => {
+          const opt = document.createElement('option');
+          opt.value = p.id;
+          opt.textContent = p.name;
+          hostSel.appendChild(opt);
+        });
+        if (others.some(o => o.id === prevVal)) hostSel.value = prevVal;
+        hostBar.classList.remove('hidden');
+      } else {
+        hostBar.classList.add('hidden');
+      }
+    }
+
+    // スコアボード（ライフ・倍率・脱落表示含む）
     const board = document.getElementById('qvScoreboard');
     if (board) {
       board.innerHTML = '';
@@ -673,23 +825,39 @@
         const isLocked = snap.lockedTeamIndex === t.index;
         const isBuzzing = snap.buzzTeamIndex === t.index;
         const isOutSudden = snap.isSuddenDeath && !snap.suddenDeathTeamIndices.includes(t.index);
+        const isEliminated = Boolean(t.eliminated);
         const isMine = snap.self?.teamIndex === t.index;
 
         const pill = document.createElement('div');
-        pill.className = `qv-score-pill ${isMine ? 'mine' : ''} ${isBuzzing ? 'buzzing' : ''} ${isLocked ? 'locked' : ''} ${isOutSudden ? 'out' : ''}`;
+        pill.className = `qv-score-pill ${isMine ? 'mine' : ''} ${isBuzzing ? 'buzzing' : ''} ${isLocked ? 'locked' : ''} ${isOutSudden ? 'out' : ''} ${isEliminated ? 'eliminated' : ''}`;
         pill.style.borderColor = t.color.hex;
         pill.style.background = t.color.bg;
 
         let badge = '';
-        if (isBuzzing) badge = ' ⚡';
+        if (isEliminated) badge = ' 💀脱落';
+        else if (isBuzzing) badge = ' ⚡';
         else if (isLocked) badge = ' ❌お手付き';
         else if (isOutSudden) badge = ' (観戦)';
 
-        pill.innerHTML = `<span class="qv-score-team">${escapeHtml(t.name)}${badge}</span><strong class="qv-score-val">${t.score} pt</strong>`;
+        const lifeHtml = (snap.rules.lifeLimit > 0 && t.life !== null)
+          ? `<span>❤️×${t.life}</span>`
+          : '';
+        const multHtml = t.scoreMultiplier && t.scoreMultiplier !== 1
+          ? `<span>×${t.scoreMultiplier}</span>`
+          : '';
+
+        pill.innerHTML = `
+          <div class="qv-score-top">
+            <span class="qv-score-team">${escapeHtml(t.name)}${badge}</span>
+            <strong class="qv-score-val">${t.score} pt</strong>
+          </div>
+          ${(lifeHtml || multHtml) ? `<div class="qv-score-sub">${lifeHtml}${multHtml}</div>` : ''}
+        `;
         board.appendChild(pill);
       });
     }
 
+    // アイコンヒント
     const iconsRow = document.getElementById('qvIconsRow');
     if (iconsRow) {
       iconsRow.innerHTML = '';
@@ -712,6 +880,10 @@
       }
     }
 
+    // メディア（画像・シルエット・BGM・動画）
+    renderVersusMedia(snap);
+
+    // 問題文
     const qTextEl = document.getElementById('qvQuestionText');
     if (qTextEl) {
       if (snap.phase === 'round_result' && snap.roundResult) {
@@ -735,19 +907,54 @@
       }
     }
 
+    // 選択問題の事前選択肢表示（「次のうち〜」または選択強制問題）
+    const textChoicesEl = document.getElementById('qvTextChoices');
+    if (textChoicesEl) {
+      const showPreChoices = Boolean(
+        snap.phase !== 'round_result' &&
+        snap.question?.isChoiceQuestion &&
+        !snap.question?.hiddenByRule &&
+        Array.isArray(snap.question?.choices) &&
+        snap.question.choices.length > 0
+      );
+      if (showPreChoices) {
+        const myWrong = new Set(snap.myTeamWrongChoices || []);
+        textChoicesEl.innerHTML = '';
+        snap.question.choices.forEach((choice, idx) => {
+          const isWrong = myWrong.has(choice);
+          const div = document.createElement('div');
+          div.className = `quiz-text-choice-item${isWrong ? ' is-team-wrong' : ''}`;
+          const sp = document.createElement('span');
+          sp.textContent = `${idx + 1}. ${choice}`;
+          div.appendChild(sp);
+          if (isWrong) {
+            const b = document.createElement('span');
+            b.className = 'qv-wrong-badge';
+            b.textContent = '❌ 味方誤答済';
+            div.appendChild(b);
+          }
+          textChoicesEl.appendChild(div);
+        });
+        textChoicesEl.classList.remove('hidden');
+      } else {
+        textChoicesEl.classList.add('hidden');
+        textChoicesEl.innerHTML = '';
+      }
+    }
+
     const buzzArea = document.getElementById('qvBuzzArea');
     const readyArea = document.getElementById('qvReadyArea');
     const choicesArea = document.getElementById('qvChoicesArea');
     const statusMsg = document.getElementById('qvWaitStatusMsg');
+    const specPanel = document.getElementById('qvSpectatorPanel');
     const resultBox = document.getElementById('qvRoundResultBox');
-    const nextBtn = document.getElementById('qvNextRoundBtn');
 
     buzzArea?.classList.add('hidden');
     readyArea?.classList.add('hidden');
     choicesArea?.classList.add('hidden');
     statusMsg?.classList.add('hidden');
+    specPanel?.classList.add('hidden');
     resultBox?.classList.add('hidden');
-    nextBtn?.classList.add('hidden');
 
     if (snap.phase !== 'answering_choices') {
       const cg = document.getElementById('qvChoicesGrid');
@@ -758,7 +965,8 @@
     }
 
     const myTeam = snap.self?.teamIndex ?? -1;
-    const isSpectator = myTeam < 0;
+    const isSpectator = Boolean(snap.self?.isSpectator);
+    const myTeamEliminated = myTeam >= 0 && Boolean(snap.teams[myTeam]?.eliminated);
     const isSuddenExcluded = snap.isSuddenDeath && !snap.suddenDeathTeamIndices.includes(myTeam);
     const isMyTeamLocked = snap.lockedTeamIndex === myTeam;
     const isMyBuzz = !!snap.self?.isBuzzing;
@@ -767,12 +975,13 @@
       buzzArea?.classList.remove('hidden');
       const buzzBtn = document.getElementById('qvBuzzBtn');
       const buzzHint = document.getElementById('qvBuzzHint');
-      const missPrefix = (snap.lastAction?.type === 'player_wrong' || snap.lastAction?.type === 'answer_timeout')
-        ? `❌ ${snap.lastAction.playerName} が不正解！ `
-        : '';
+      const missPrefix = buildMissNoticeText(snap);
 
       if (buzzBtn && buzzHint) {
-        if (isSpectator) {
+        if (myTeamEliminated) {
+          buzzBtn.disabled = true;
+          buzzHint.textContent = `${missPrefix}💀 ライフが0になったため脱落しました（観戦中）。`;
+        } else if (isSpectator) {
           buzzBtn.disabled = true;
           buzzHint.textContent = `${missPrefix}👀 観戦中のため早押しできません。`;
         } else if (isSuddenExcluded) {
@@ -796,6 +1005,7 @@
         const bTeam = snap.teams[snap.buzzTeamIndex]?.name || '';
         statusMsg.textContent = `⚡ ${snap.buzzPlayerName}（${bTeam}）が早押ししました！解答準備中…`;
       }
+      if (isSpectator) renderSpectatorPanel(snap);
     } else if (snap.phase === 'answering_choices') {
       if (isMyBuzz) {
         choicesArea?.classList.remove('hidden');
@@ -805,6 +1015,7 @@
         const bTeam = snap.teams[snap.buzzTeamIndex]?.name || '';
         statusMsg.textContent = `💭 ${snap.buzzPlayerName}（${bTeam}）が解答中…（選んだ選択肢は他チームには見えません）`;
       }
+      if (isSpectator) renderSpectatorPanel(snap);
     } else if (snap.phase === 'round_result' && snap.roundResult && resultBox) {
       const rr = snap.roundResult;
       resultBox.classList.remove('hidden');
@@ -815,24 +1026,182 @@
         ? `⚡ 早押しタイム: ${Number(rr.buzzTimeSec).toFixed(2)}秒`
         : '';
 
-      const head = isWin
-        ? `⭕ ${rr.winnerName}（${rr.winnerTeamName}）が正解！`
-        : (rr.reason === 'budget_exhausted' ? '⌛ 制限時間終了！誰も正解できませんでした。' : '⏰ 時間切れ！誰も早押ししませんでした。');
+      let head = '⏰ 時間切れ！誰も早押ししませんでした。';
+      if (isWin) {
+        head = `⭕ ${rr.winnerName}（${rr.winnerTeamName}）が正解！`;
+      } else if (rr.reason === 'elimination_end') {
+        head = '💀 脱落チームが発生し、勝負が決着しました！';
+      } else if (rr.reason === 'budget_exhausted') {
+        head = '⌛ 制限時間終了！誰も正解できませんでした。';
+      }
+
+      const missHtml = (snap.spectatorMissLog && snap.spectatorMissLog.length > 0)
+        ? `<div style="margin-top:.4rem; font-size:.82rem; opacity:.9;">${snap.spectatorMissLog.map(m =>
+          `<div>❌ ${escapeHtml(m.playerName)}（${escapeHtml(m.teamName)}）: ${m.choice ? escapeHtml(m.choice) : '時間切れ'}</div>`
+        ).join('')}</div>`
+        : '';
 
       resultBox.innerHTML = `<strong>${escapeHtml(head)}</strong><br>
         正解：<b>${escapeHtml(rr.answer)}</b><br>
-        ${escapeHtml(rr.explanation)}${timeStr ? `<br><span>${escapeHtml(timeStr)}</span>` : ''}`;
+        ${escapeHtml(rr.explanation)}${timeStr ? `<br><span>${escapeHtml(timeStr)}</span>` : ''}
+        ${missHtml}
+        <div id="qvResultCountdown" style="margin-top:.5rem; font-size:.82rem; color:var(--accent); font-weight:700;">あと ${snap.remainingSeconds ?? 5} 秒で自動進行します…</div>`;
+    }
+  }
 
-      if (snap.self?.isHost) {
-        nextBtn?.classList.remove('hidden');
+  function buildMissNoticeText(snap) {
+    const act = snap.lastAction;
+    if (!act || (act.type !== 'player_wrong' && act.type !== 'answer_timeout')) return '';
+    const myTeam = snap.self?.teamIndex ?? -1;
+    const myLog = (snap.spectatorMissLog || []).filter(m => m.teamIndex === myTeam);
+    // 同じチームの直近誤答選択肢は味方に教える
+    if (act.teamIndex === myTeam && (snap.myTeamWrongChoices || []).length > 0) {
+      const lastW = snap.myTeamWrongChoices[snap.myTeamWrongChoices.length - 1];
+      return `❌ ${act.playerName} が「${lastW}」を選んで不正解！ `;
+    }
+    if (myLog.length > 0 && act.teamIndex === myTeam) {
+      return `❌ ${act.playerName} が不正解！ `;
+    }
+    return `❌ ${act.playerName} が不正解！ `;
+  }
+
+  function renderVersusMedia(snap) {
+    const box = document.getElementById('qvMediaBox');
+    if (!box) return;
+
+    const media = snap.phase === 'round_result'
+      ? (snap.roundResult?.media || snap.question?.media)
+      : snap.question?.media;
+
+    if (!media || (!media.imageUrl && !media.audioUrl && !media.videoUrl)) {
+      if (currentMediaKey !== '') {
+        stopVersusMedia();
+        box.innerHTML = '';
+        box.classList.add('hidden');
+        currentMediaKey = '';
+      }
+      return;
+    }
+
+    const key = `${snap.roundNumber}|${media.imageUrl}|${media.audioUrl}|${media.videoUrl}`;
+    if (currentMediaKey !== key) {
+      stopVersusMedia();
+      box.innerHTML = '';
+      currentMediaKey = key;
+
+      if (media.imageUrl) {
+        const img = document.createElement('img');
+        img.src = media.imageUrl;
+        img.alt = '問題画像';
+        img.id = 'qvMediaImg';
+        img.className = `quiz-media-img${media.isSilhouette ? ' is-silhouette' : ''}`;
+        img.onerror = () => img.remove();
+        box.appendChild(img);
+      }
+
+      if (media.audioUrl) {
+        const badge = document.createElement('span');
+        badge.className = 'quiz-bgm-badge';
+        badge.id = 'qvBgmBadge';
+        badge.textContent = '🎶 BGM再生中（早押しで停止）';
+
+        const audio = document.createElement('audio');
+        audio.src = media.audioUrl;
+        audio.controls = true;
+        audio.className = 'quiz-media-audio';
+        audio.id = 'qvMediaAudio';
+        box.append(badge, audio);
+      }
+
+      if (media.videoUrl) {
+        const video = document.createElement('video');
+        video.src = media.videoUrl;
+        video.controls = true;
+        video.playsInline = true;
+        video.className = 'quiz-media-video';
+        video.id = 'qvMediaVideo';
+        box.appendChild(video);
+      }
+
+      box.classList.remove('hidden');
+    }
+
+    // シルエット状態の切り替え
+    const imgEl = document.getElementById('qvMediaImg');
+    if (imgEl) {
+      imgEl.classList.toggle('is-silhouette', Boolean(media.isSilhouette && snap.phase !== 'round_result'));
+      if (snap.question?.hiddenByRule && snap.phase !== 'round_result') {
+        imgEl.classList.add('hidden');
+      } else {
+        imgEl.classList.remove('hidden');
       }
     }
+
+    // BGMの自動再生／早押し時一時停止制御
+    const audioEl = document.getElementById('qvMediaAudio');
+    const bgmBadge = document.getElementById('qvBgmBadge');
+    if (audioEl) {
+      if (snap.phase === 'buzzing') {
+        if (bgmBadge) bgmBadge.textContent = '🎶 BGM再生中（早押しで停止）';
+        if (audioEl.paused) audioEl.play().catch(() => {});
+      } else {
+        if (bgmBadge) bgmBadge.textContent = '⏸ BGM停止中';
+        if (!audioEl.paused) {
+          try { audioEl.pause(); } catch (e) { /* noop */ }
+        }
+      }
+    }
+  }
+
+  function stopVersusMedia() {
+    const audio = document.getElementById('qvMediaAudio');
+    if (audio) { try { audio.pause(); } catch (e) { /* noop */ } }
+    const video = document.getElementById('qvMediaVideo');
+    if (video) { try { video.pause(); } catch (e) { /* noop */ } }
+  }
+
+  function renderSpectatorPanel(snap) {
+    const panel = document.getElementById('qvSpectatorPanel');
+    const grid = document.getElementById('qvSpectatorChoicesGrid');
+    const logEl = document.getElementById('qvSpectatorMissLog');
+    if (!panel || !grid || !logEl) return;
+
+    const items = (snap.question?.choiceDetails?.length)
+      ? snap.question.choiceDetails
+      : (snap.question?.choices || []).map(c => ({ label: c, iconUrl: '' }));
+
+    grid.innerHTML = '';
+    items.forEach(c => {
+      const div = document.createElement('div');
+      div.className = 'quiz-choice-btn is-spectator-choice';
+      if (c.iconUrl) {
+        div.classList.add('has-icon');
+        const img = document.createElement('img');
+        img.src = c.iconUrl;
+        img.alt = c.label;
+        img.className = 'quiz-choice-icon';
+        img.onerror = () => { img.remove(); div.classList.remove('has-icon'); };
+        div.appendChild(img);
+      }
+      const sp = document.createElement('span');
+      sp.textContent = c.label;
+      div.appendChild(sp);
+      grid.appendChild(div);
+    });
+
+    const logs = snap.spectatorMissLog || [];
+    logEl.innerHTML = logs.map(m =>
+      `<div>❌ ${escapeHtml(m.playerName)}（${escapeHtml(m.teamName)}）が ${m.choice ? `「${escapeHtml(m.choice)}」を選んで` : ''}不正解</div>`
+    ).join('');
+
+    panel.classList.remove('hidden');
   }
 
   function renderChoiceButtons(snap) {
     const grid = document.getElementById('qvChoicesGrid');
     if (!grid) return;
-    const tag = `${snap.roundNumber}-${snap.lastAction?.id || ''}`;
+    const wrongSet = new Set(snap.myTeamWrongChoices || []);
+    const tag = `${snap.roundNumber}-${snap.buzzPlayerName}-${Array.from(wrongSet).join(',')}`;
     if (grid.dataset.renderedTag === tag && grid.children.length > 0) return;
     grid.dataset.renderedTag = tag;
     grid.innerHTML = '';
@@ -842,9 +1211,12 @@
       : (snap.question?.choices || []).map(c => ({ label: c, iconUrl: '' }));
 
     items.forEach(c => {
+      const isTeamWrong = wrongSet.has(c.label);
       const btn = document.createElement('button');
       btn.type = 'button';
-      btn.className = 'quiz-choice-btn';
+      btn.className = `quiz-choice-btn${isTeamWrong ? ' is-team-wrong' : ''}`;
+      if (isTeamWrong) btn.disabled = true;
+
       if (c.iconUrl) {
         btn.classList.add('has-icon');
         const img = document.createElement('img');
@@ -854,18 +1226,26 @@
         img.onerror = () => { img.remove(); btn.classList.remove('has-icon'); };
         btn.appendChild(img);
       }
+
       const sp = document.createElement('span');
       sp.textContent = c.label;
       btn.appendChild(sp);
 
-      btn.onclick = async () => {
-        grid.querySelectorAll('button').forEach(b => { b.disabled = true; });
-        try {
-          await window.QuizMultiplayer.submitAnswer(c.label);
-        } catch (e) {
-          showNotice(e.message, 'error');
-        }
-      };
+      if (isTeamWrong) {
+        const badge = document.createElement('span');
+        badge.className = 'qv-wrong-badge';
+        badge.textContent = '❌ 誤答済';
+        btn.appendChild(badge);
+      } else {
+        btn.onclick = async () => {
+          grid.querySelectorAll('button').forEach(b => { b.disabled = true; });
+          try {
+            await window.QuizMultiplayer.submitAnswer(c.label);
+          } catch (e) {
+            showNotice(e.message, 'error');
+          }
+        };
+      }
       grid.appendChild(btn);
     });
   }
@@ -916,7 +1296,10 @@
       if (winTeam) titleEl.style.color = winTeam.color.hex;
     }
 
-    const sortedTeams = [...snap.teams].sort((a, b) => b.score - a.score || a.index - b.index);
+    const sortedTeams = [...snap.teams].sort((a, b) => {
+      if (a.eliminated !== b.eliminated) return a.eliminated ? 1 : -1;
+      return b.score - a.score || a.index - b.index;
+    });
     const rankBox = document.getElementById('qvFinalStandings');
     if (rankBox) {
       rankBox.innerHTML = '';
@@ -929,9 +1312,10 @@
         card.className = 'qv-result-team-card';
         card.style.borderLeft = `5px solid ${team.color.hex}`;
 
+        const elimTag = team.eliminated ? ' 💀脱落' : '';
         const head = document.createElement('div');
         head.className = 'qv-result-team-head';
-        head.innerHTML = `<span>${idx === 0 ? '👑' : `${idx + 1}位`} <strong>${escapeHtml(team.name)}</strong></span>
+        head.innerHTML = `<span>${idx === 0 ? '👑' : `${idx + 1}位`} <strong>${escapeHtml(team.name)}</strong>${elimTag}</span>
           <strong>${team.score} pt</strong>`;
 
         const mList = document.createElement('div');
@@ -968,6 +1352,18 @@
     const isHost = !!snap.self?.isHost;
     document.getElementById('qvBackLobbyBtn')?.classList.toggle('hidden', !isHost);
     document.getElementById('qvGuestResultWait')?.classList.toggle('hidden', isHost);
+  }
+
+  // -------------------------------------------------------------------------
+  // スタンプ差分更新（renderPlayを呼ばずにタイムラインだけ書き換える）
+  // -------------------------------------------------------------------------
+  function appendStampAndRender(entry) {
+    if (currentSnap && entry) {
+      if (!Array.isArray(currentSnap.stamps)) currentSnap.stamps = [];
+      currentSnap.stamps.push(entry);
+      currentSnap.stamps = currentSnap.stamps.slice(-25);
+    }
+    renderStamps(currentSnap);
   }
 
   function renderStamps(snapArg) {
@@ -1008,6 +1404,23 @@
     document.querySelectorAll('.qv-mute-btn').forEach(btn => {
       btn.textContent = isMuted ? '🔇 SE: OFF' : '🔊 SE: ON';
     });
+  }
+
+  function syncStreamerUI() {
+    document.querySelectorAll('.qv-streamer-btn').forEach(btn => {
+      btn.textContent = isStreamerMode ? '🎥 配信者モード: ON' : '🎥 配信者モード: OFF';
+      btn.classList.toggle('active', isStreamerMode);
+    });
+
+    const codeBadge = document.getElementById('qvRoomCodeDisplay');
+    if (codeBadge && currentSnap) {
+      codeBadge.textContent = isStreamerMode ? '******' : currentSnap.roomCode;
+    }
+
+    const joinInput = document.getElementById('qvJoinCodeInput');
+    if (joinInput) {
+      joinInput.type = isStreamerMode ? 'password' : 'text';
+    }
   }
 
   function showNotice(msg, type = 'error') {
