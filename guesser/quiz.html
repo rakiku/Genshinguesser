@@ -36,7 +36,8 @@
         <span class="quiz-option-label">クイズの種類</span>
         <div class="quiz-pill-row" id="quizKindGroup">
           <button type="button" class="quiz-pill-btn active" data-kind="data">🔍 データクイズ</button>
-          <button type="button" class="quiz-pill-btn" data-kind="variety">🎵 バラエティクイズ</button>
+          <button type="button" class="quiz-pill-btn" data-kind="variety">🎵 バラエティ</button>
+          <button type="button" class="quiz-pill-btn" data-kind="bgm">🎶 BGM</button>
         </div>
       </div>
 
@@ -46,6 +47,7 @@
           <button type="button" class="quiz-pill-btn active" data-qgenre="mix">✨ ミックス</button>
           <button type="button" class="quiz-pill-btn" data-qgenre="character">👤 キャラクター</button>
           <button type="button" class="quiz-pill-btn" data-qgenre="weapon">⚔ 武器</button>
+          <button type="button" class="quiz-pill-btn" data-qgenre="silhouette">🖼 シルエット</button>
         </div>
       </div>
 
@@ -81,6 +83,7 @@
 
       <div class="quiz-question-box">
         <div class="quiz-icons-row hidden" id="quizIconsRow"></div>
+        <div class="quiz-media-box hidden" id="quizMediaBox"></div>
         <p class="quiz-question-text" id="quizQuestionText">読み込み中…</p>
         <div class="quiz-text-choices hidden" id="quizTextChoices"></div>
       </div>
@@ -131,7 +134,10 @@
       <section class="quiz-setup-card" id="qvEntryCard">
         <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:.75rem; gap:.5rem; flex-wrap:wrap;">
           <h2 class="quiz-section-title" style="margin:0;">⚡ 対抗早押しクイズ（イージー固定）</h2>
-          <button type="button" class="icon-btn qv-mute-btn">🔊 SE: ON</button>
+          <div style="display:flex; gap:.4rem; flex-wrap:wrap;">
+            <button type="button" class="icon-btn qv-streamer-btn">🎥 配信者モード: OFF</button>
+            <button type="button" class="icon-btn qv-mute-btn">🔊 SE: ON</button>
+          </div>
         </div>
 
         <label class="quiz-option-label">あなたの名前
@@ -146,7 +152,7 @@
           </div>
           <div class="qv-entry-box">
             <strong>🚪 ルームに参加する</strong>
-            <input type="text" id="qvJoinCodeInput" class="variety-form-input" maxlength="6" placeholder="6桁のルームコード" style="text-transform:uppercase; text-align:center; letter-spacing:.2em; font-weight:700;">
+            <input type="text" id="qvJoinCodeInput" class="variety-form-input" maxlength="6" placeholder="6桁のルームコード" style="text-transform:uppercase; text-align:center; letter-spacing:.2em; font-weight:700;" autocomplete="off">
             <button type="button" class="submit-btn" id="qvJoinRoomBtn">参加する</button>
           </div>
         </div>
@@ -161,7 +167,8 @@
             <button type="button" class="icon-btn" id="qvCopyCodeBtn">コードコピー</button>
             <button type="button" class="icon-btn" id="qvCopyInviteBtn">招待リンク</button>
           </div>
-          <div style="display:flex; gap:.4rem;">
+          <div style="display:flex; gap:.4rem; flex-wrap:wrap;">
+            <button type="button" class="icon-btn qv-streamer-btn">🎥 配信者モード: OFF</button>
             <button type="button" class="icon-btn qv-mute-btn">🔊 SE: ON</button>
             <button type="button" class="icon-btn" id="qvLeaveRoomBtn">退出</button>
           </div>
@@ -191,7 +198,9 @@
               <option value="data_mix">🔍 データ（ミックス）</option>
               <option value="data_char">👤 データ（キャラ）</option>
               <option value="data_weapon">⚔ データ（武器）</option>
+              <option value="data_silhouette">🖼 シルエット</option>
               <option value="variety">🎵 バラエティ</option>
+              <option value="bgm">🎶 BGMクイズ</option>
             </select>
           </label>
           <label class="qv-rule-item">出題数（1〜100問）
@@ -210,13 +219,16 @@
             </select>
           </label>
           <label class="qv-rule-item">お手付き減点（pt）
-            <input type="number" id="qvRulePenalty" min="0" max="100" step="1" value="0">
+            <input type="number" id="qvRulePenalty" min="0" max="100" step="0.5" value="0">
+          </label>
+          <label class="qv-rule-item">ライフ制（0=無制限）
+            <input type="number" id="qvRuleLifeLimit" min="0" max="20" step="1" value="0">
           </label>
         </div>
 
-        <!-- チーム分け -->
+        <!-- チーム分け & ハンデ -->
         <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:.5rem; gap:.5rem; flex-wrap:wrap;">
-          <h3 class="quiz-section-title" style="font-size:.92rem; margin:0;">👥 チーム分け（各チーム最低1人）</h3>
+          <h3 class="quiz-section-title" style="font-size:.92rem; margin:0;">👥 チーム分け・ハンデ設定（各チーム最低1人）</h3>
           <button type="button" class="icon-btn hidden" id="qvShuffleBtn">🔀 チームシャッフル</button>
         </div>
         <div class="qv-teams-grid" id="qvTeamsGrid"></div>
@@ -242,14 +254,27 @@
           <span class="quiz-badge" id="qvRoundBadge">第 1 / 10 問</span>
           <span class="quiz-badge" id="qvPhaseBadge">早押し受付中</span>
           <strong id="qvTimerText" style="color:var(--accent);">残り 20 秒</strong>
-          <button type="button" class="icon-btn qv-mute-btn">🔊 SE: ON</button>
+          <div style="display:flex; gap:.35rem; flex-wrap:wrap; align-items:center;">
+            <button type="button" class="icon-btn qv-streamer-btn">🎥 配信者モード: OFF</button>
+            <button type="button" class="icon-btn qv-mute-btn">🔊 SE: ON</button>
+            <button type="button" class="icon-btn" id="qvLeavePlayBtn">退出</button>
+          </div>
+        </div>
+
+        <!-- 試合中のホスト権限譲渡（ホストのみ） -->
+        <div id="qvHostPlayBar" class="qv-host-playbar hidden">
+          <span style="font-size:.78rem; color:#ccc;">👑 ホスト権限:</span>
+          <select id="qvHostTransferSelect" class="qv-host-select"></select>
+          <button type="button" class="icon-btn qv-mini-btn" id="qvHostTransferPlayBtn">この人に譲る</button>
         </div>
 
         <div class="qv-scoreboard" id="qvScoreboard"></div>
 
         <div class="quiz-question-box">
           <div class="quiz-icons-row hidden" id="qvIconsRow"></div>
+          <div class="quiz-media-box hidden" id="qvMediaBox"></div>
           <p class="quiz-question-text" id="qvQuestionText"></p>
+          <div class="quiz-text-choices hidden" id="qvTextChoices"></div>
         </div>
 
         <!-- 早押しボタン -->
@@ -272,11 +297,15 @@
         <!-- 他プレイヤー待機メッセージ -->
         <div id="qvWaitStatusMsg" class="qv-wait-msg hidden"></div>
 
-        <!-- ラウンド結果 -->
-        <div id="qvRoundResultBox" class="quiz-feedback hidden"></div>
-        <div class="quiz-next-row">
-          <button type="button" class="submit-btn hidden" id="qvNextRoundBtn" style="flex:1;">次の問題へ（早送り） →</button>
+        <!-- 観戦者用：閲覧専用選択肢＆誤答ログ -->
+        <div id="qvSpectatorPanel" class="qv-spectator-panel hidden">
+          <p class="qv-spectator-label">👀 観戦ビュー（選択肢・解答状況）</p>
+          <div class="quiz-choices-grid" id="qvSpectatorChoicesGrid"></div>
+          <div class="qv-miss-log" id="qvSpectatorMissLog"></div>
         </div>
+
+        <!-- ラウンド結果（5秒自動遷移） -->
+        <div id="qvRoundResultBox" class="quiz-feedback hidden"></div>
 
         <div class="versus-stamp-panel" style="margin-top:1rem;">
           <div class="versus-stamp-buttons">
@@ -329,7 +358,7 @@
   <div class="overlay hidden" id="vManageOverlay"></div>
   <div class="modal variety-admin-modal hidden" id="vManageModal" role="dialog" aria-modal="true">
     <div class="modal-header">
-      <h2 class="modal-title">🎵 バラエティクイズ管理</h2>
+      <h2 class="modal-title">🎵 バラエティ・BGM・画像クイズ管理</h2>
       <button class="modal-close" id="vManageClose">✕</button>
     </div>
 
@@ -344,13 +373,57 @@
       <label>ハードモードで追加許容する表記（カンマ区切り・任意）
         <input type="text" id="vAcceptInput" class="variety-form-input" placeholder="例：でぃるっく, 旦那">
       </label>
-      <label>イージー用ダミー選択肢（3つ）
+      <label>イージー用ダミー選択肢（3つ / ○×なら1つでも可）
         <div class="variety-dummy-grid">
           <input type="text" id="vDummy1" class="variety-form-input" placeholder="ダミー1">
           <input type="text" id="vDummy2" class="variety-form-input" placeholder="ダミー2">
           <input type="text" id="vDummy3" class="variety-form-input" placeholder="ダミー3">
         </div>
       </label>
+      <label class="v-checkbox-row">
+        <input type="checkbox" id="vShowChoicesInput">
+        <span>早押し前から選択肢を表示する（選択を強制する問題）</span>
+      </label>
+
+      <!-- メディア（画像・BGM・動画）保存＆URL指定 -->
+      <div class="v-media-box">
+        <div style="font-size:.82rem; font-weight:700; color:var(--accent); margin-bottom:.4rem;">📁 メディア設定・GitHubアップロード（任意）</div>
+        <label>保存先フォルダ（リポジトリ内の新しいパスも作成可能）
+          <input type="text" id="vMediaFolderInput" class="variety-form-input" value="guesser/media" placeholder="例: guesser/media/bgm">
+        </label>
+
+        <div class="v-media-row">
+          <label style="flex:1;">画像URL
+            <input type="text" id="vImageUrlInput" class="variety-form-input" placeholder="例: media/sample.png">
+          </label>
+          <div class="v-upload-col">
+            <input type="file" id="vImageFileInput" accept="image/*" class="v-file-input">
+            <button type="button" class="icon-btn qv-mini-btn" id="vUploadImageBtn">画像UP</button>
+          </div>
+        </div>
+
+        <div class="v-media-row">
+          <label style="flex:1;">BGM・音声URL（設定するとBGM問題になります）
+            <input type="text" id="vAudioUrlInput" class="variety-form-input" placeholder="例: media/bgm01.mp3">
+          </label>
+          <div class="v-upload-col">
+            <input type="file" id="vAudioFileInput" accept="audio/*" class="v-file-input">
+            <button type="button" class="icon-btn qv-mini-btn" id="vUploadAudioBtn">音声UP</button>
+          </div>
+        </div>
+
+        <div class="v-media-row">
+          <label style="flex:1;">動画URL（20MB以下推奨）
+            <input type="text" id="vVideoUrlInput" class="variety-form-input" placeholder="例: media/clip01.mp4">
+          </label>
+          <div class="v-upload-col">
+            <input type="file" id="vVideoFileInput" accept="video/*" class="v-file-input">
+            <button type="button" class="icon-btn qv-mini-btn" id="vUploadVideoBtn">動画UP</button>
+          </div>
+        </div>
+        <p id="vMediaUploadStatus" class="hidden" style="font-size:.76rem; color:#8b949e; margin:.25rem 0 0;"></p>
+      </div>
+
       <label>解説（任意）
         <input type="text" id="vExplanationInput" class="variety-form-input" placeholder="解答後に表示される補足">
       </label>
