@@ -4,6 +4,7 @@
  * quiz-versus.js — 対抗早押しクイズ UI・文字送り・メディア制御・効果音制御
  */
 
+
 (function () {
   const LS_MUTE_KEY = 'genshin-quiz-versus-muted';
   const LS_STREAMER_KEY = 'genshin-quiz-versus-streamer';
@@ -17,9 +18,6 @@
   let isStreamerMode = localStorage.getItem(LS_STREAMER_KEY) === '1';
   let currentMediaKey = '';
 
-  // -------------------------------------------------------------------------
-  // 効果音 (Web Audio API)
-  // -------------------------------------------------------------------------
   const QuizSFX = {
     ctx: null,
     getCtx() {
@@ -75,9 +73,6 @@
     },
   };
 
-  // -------------------------------------------------------------------------
-  // 初期化 & モード切替
-  // -------------------------------------------------------------------------
   document.addEventListener('DOMContentLoaded', () => {
     initQuizVersus();
   });
@@ -256,6 +251,12 @@
     });
 
     document.getElementById('qvBuzzBtn')?.addEventListener('click', triggerBuzz);
+    document.getElementById('qvWaitStatusMsg')?.addEventListener('click', () => {
+      if (currentSnap && canSendLateBuzz(currentSnap)) {
+        triggerBuzz();
+      }
+    });
+
     document.getElementById('qvReadyBtn')?.addEventListener('click', async () => {
       try {
         await window.QuizMultiplayer.confirmAnswerReady();
@@ -269,7 +270,7 @@
       if (document.getElementById('quizVersusRoot')?.classList.contains('hidden')) return;
       if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA' || e.target.tagName === 'SELECT') return;
 
-      if (e.code === 'Space' && currentSnap.phase === 'buzzing') {
+      if (e.code === 'Space' && (currentSnap.phase === 'buzzing' || canSendLateBuzz(currentSnap))) {
         e.preventDefault();
         triggerBuzz();
       } else if (e.code === 'Enter' && currentSnap.phase === 'answering_ready' && currentSnap.self?.isBuzzing) {
@@ -297,6 +298,20 @@
     document.getElementById('qvShareResultBtn')?.addEventListener('click', () => {
       window.open(`https://twitter.com/intent/tweet?text=${encodeURIComponent(buildShareText())}`, '_blank', 'noopener,noreferrer');
     });
+  }
+
+  function canSendLateBuzz(snap) {
+    if (!snap || snap.phase !== 'answering_ready') return false;
+    const myTeam = snap.self?.teamIndex ?? -1;
+    if (myTeam < 0) return false;
+    if (snap.self?.isSpectator || snap.self?.isBuzzing) return false;
+    if (snap.teams[myTeam]?.eliminated) return false;
+    if (snap.lockedTeamIndex === myTeam) return false;
+    if (snap.buzzTeamIndex === myTeam) return false;
+    if (snap.isSuddenDeath && !snap.suddenDeathTeamIndices.includes(myTeam)) return false;
+    const rec = snap.buzzRecordsByTeam?.[myTeam];
+    if (rec && rec.buzzPhaseId === snap.buzzPhaseId) return false;
+    return true;
   }
 
   // -------------------------------------------------------------------------
@@ -357,7 +372,6 @@
           imageUrl: v.imageUrl || '',
           audioUrl: v.audioUrl || '',
           videoUrl: v.videoUrl || '',
-          isSilhouette: false,
         },
         explanation: v.explanation || `正解は「${v.answer}」です。`,
       };
@@ -382,7 +396,6 @@
           imageUrl: v.imageUrl || '',
           audioUrl: v.audioUrl || '',
           videoUrl: v.videoUrl || '',
-          isSilhouette: false,
         } : null,
         explanation: v.explanation || `正解は「${v.answer}」です。`,
       };
@@ -496,11 +509,12 @@
   }
 
   async function triggerBuzz() {
-    if (!currentSnap || currentSnap.phase !== 'buzzing') return;
+    if (!currentSnap || currentSnap.status !== 'playing') return;
+    if (currentSnap.phase !== 'buzzing' && !canSendLateBuzz(currentSnap)) return;
     const btn = document.getElementById('qvBuzzBtn');
-    if (btn && btn.disabled) return;
+    if (currentSnap.phase === 'buzzing' && btn && btn.disabled) return;
     try {
-      await window.QuizMultiplayer.buzz();
+      await window.QuizMultiplayer.buzz(currentSnap.buzzPhaseId);
     } catch (e) {
       showNotice(e.message, 'error');
     }
@@ -653,7 +667,6 @@
           header.appendChild(title);
         }
 
-        // ハンデ設定欄（初期pt・ライフ増減・獲得倍率）
         const handicapBox = document.createElement('div');
         handicapBox.className = 'qv-handicap-box';
 
@@ -713,7 +726,6 @@
         grid.appendChild(card);
       });
 
-      // 観戦カード
       const specs = snap.players.filter(p => p.teamIndex === -1);
       const isSpec = snap.self?.teamIndex === -1;
       const specCard = document.createElement('div');
@@ -795,7 +807,6 @@
     const timerText = document.getElementById('qvTimerText');
     if (timerText) timerText.textContent = `残り ${snap.remainingSeconds ?? 0} 秒`;
 
-    // 試合中のホスト譲渡バー
     const hostBar = document.getElementById('qvHostPlayBar');
     const hostSel = document.getElementById('qvHostTransferSelect');
     if (hostBar && hostSel) {
@@ -816,7 +827,7 @@
       }
     }
 
-    // スコアボード（ライフ・倍率・脱落表示含む）
+    // スコアボード（各チームの早押し秒数・押し負け差分表示）
     const board = document.getElementById('qvScoreboard');
     if (board) {
       board.innerHTML = '';
@@ -845,18 +856,28 @@
           ? `<span>×${t.scoreMultiplier}</span>`
           : '';
 
+        const rec = snap.buzzRecordsByTeam?.[t.index];
+        let timeHtml = '';
+        if (rec) {
+          if (rec.isWinner) {
+            timeHtml = `<div class="qv-score-time is-win">⚡ ${escapeHtml(rec.playerName)}: ${Number(rec.timeSec).toFixed(2)}秒</div>`;
+          } else {
+            timeHtml = `<div class="qv-score-time is-late">⏱ ${escapeHtml(rec.playerName)}: ${Number(rec.timeSec).toFixed(2)}秒 (+${Number(rec.diffSec).toFixed(2)}s)</div>`;
+          }
+        }
+
         pill.innerHTML = `
           <div class="qv-score-top">
             <span class="qv-score-team">${escapeHtml(t.name)}${badge}</span>
             <strong class="qv-score-val">${t.score} pt</strong>
           </div>
           ${(lifeHtml || multHtml) ? `<div class="qv-score-sub">${lifeHtml}${multHtml}</div>` : ''}
+          ${timeHtml}
         `;
         board.appendChild(pill);
       });
     }
 
-    // アイコンヒント
     const iconsRow = document.getElementById('qvIconsRow');
     if (iconsRow) {
       iconsRow.innerHTML = '';
@@ -879,10 +900,8 @@
       }
     }
 
-    // メディア（画像・シルエット・BGM・動画）
     renderVersusMedia(snap);
 
-    // 問題文
     const qTextEl = document.getElementById('qvQuestionText');
     if (qTextEl) {
       if (snap.phase === 'round_result' && snap.roundResult) {
@@ -906,7 +925,6 @@
       }
     }
 
-    // 選択問題の事前選択肢表示（「次のうち〜」または選択強制問題）
     const textChoicesEl = document.getElementById('qvTextChoices');
     if (textChoicesEl) {
       const showPreChoices = Boolean(
@@ -1002,7 +1020,14 @@
       } else if (statusMsg) {
         statusMsg.classList.remove('hidden');
         const bTeam = snap.teams[snap.buzzTeamIndex]?.name || '';
-        statusMsg.textContent = `⚡ ${snap.buzzPlayerName}（${bTeam}）が早押ししました！解答準備中…`;
+        const myRec = myTeam >= 0 ? snap.buzzRecordsByTeam?.[myTeam] : null;
+        if (myRec && myRec.buzzPhaseId === snap.buzzPhaseId && !myRec.isWinner) {
+          statusMsg.textContent = `⚡ ${snap.buzzPlayerName}（${bTeam}）が早押し！ ／ ⏱ あなたのチーム: ${Number(myRec.timeSec).toFixed(2)}秒 (+${Number(myRec.diffSec).toFixed(2)}秒差)`;
+        } else if (canSendLateBuzz(snap)) {
+          statusMsg.textContent = `⚡ ${snap.buzzPlayerName}（${bTeam}）が早押し！ （僅差で押した場合は Space またはここをタップで秒数差を計測）`;
+        } else {
+          statusMsg.textContent = `⚡ ${snap.buzzPlayerName}（${bTeam}）が早押ししました！解答準備中…`;
+        }
       }
       if (isSpectator) renderSpectatorPanel(snap);
     } else if (snap.phase === 'answering_choices') {
@@ -1052,14 +1077,9 @@
     const act = snap.lastAction;
     if (!act || (act.type !== 'player_wrong' && act.type !== 'answer_timeout')) return '';
     const myTeam = snap.self?.teamIndex ?? -1;
-    const myLog = (snap.spectatorMissLog || []).filter(m => m.teamIndex === myTeam);
-    // 同じチームの直近誤答選択肢は味方に教える
     if (act.teamIndex === myTeam && (snap.myTeamWrongChoices || []).length > 0) {
       const lastW = snap.myTeamWrongChoices[snap.myTeamWrongChoices.length - 1];
       return `❌ ${act.playerName} が「${lastW}」を選んで不正解！ `;
-    }
-    if (myLog.length > 0 && act.teamIndex === myTeam) {
-      return `❌ ${act.playerName} が不正解！ `;
     }
     return `❌ ${act.playerName} が不正解！ `;
   }
@@ -1134,7 +1154,6 @@
       }
     }
 
-    // BGMの自動再生／早押し時一時停止制御
     const audioEl = document.getElementById('qvMediaAudio');
     const bgmBadge = document.getElementById('qvBgmBadge');
     if (audioEl) {
@@ -1351,9 +1370,6 @@
     document.getElementById('qvGuestResultWait')?.classList.toggle('hidden', isHost);
   }
 
-  // -------------------------------------------------------------------------
-  // スタンプ差分更新（renderPlayを呼ばずにタイムラインだけ書き換える）
-  // -------------------------------------------------------------------------
   function appendStampAndRender(entry) {
     if (currentSnap && entry) {
       if (!Array.isArray(currentSnap.stamps)) currentSnap.stamps = [];
@@ -1390,9 +1406,6 @@
     return lines.join('\n');
   }
 
-  // -------------------------------------------------------------------------
-  // ユーティリティ
-  // -------------------------------------------------------------------------
   function saveSessionKey(code, playerKey) {
     try { sessionStorage.setItem(LS_SESSION_PREFIX + code, playerKey); } catch (e) { /* noop */ }
   }
