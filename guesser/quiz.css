@@ -110,7 +110,7 @@
   letter-spacing: .1em;
 }
 
-/* ---- 問題文・画像 ---- */
+/* ---- 問題文・画像・メディア ---- */
 .quiz-question-box {
   background: var(--surface2);
   border: 1px solid var(--border);
@@ -145,6 +145,55 @@
   border-radius: 6px;
 }
 
+.quiz-media-box {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: .55rem;
+  margin-bottom: .85rem;
+}
+
+.quiz-media-img {
+  max-width: 240px;
+  max-height: 220px;
+  object-fit: contain;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.04);
+  padding: 6px;
+  border: 1px solid var(--border);
+  transition: filter .3s ease;
+}
+
+.quiz-media-img.is-silhouette {
+  background: rgba(255, 255, 255, 0.14);
+  filter: brightness(0) contrast(1.4);
+  user-select: none;
+  pointer-events: none;
+}
+
+.quiz-media-audio {
+  width: 100%;
+  max-width: 420px;
+}
+
+.quiz-media-video {
+  width: 100%;
+  max-width: 460px;
+  max-height: 260px;
+  border-radius: 10px;
+  background: #000;
+}
+
+.quiz-bgm-badge {
+  font-size: .84rem;
+  font-weight: 700;
+  color: var(--accent);
+  background: rgba(201, 169, 110, 0.12);
+  border: 1px solid var(--accent-dim);
+  border-radius: 999px;
+  padding: .25rem .75rem;
+}
+
 .quiz-question-text {
   font-size: 1.08rem;
   font-weight: 700;
@@ -170,6 +219,17 @@
   padding: .35rem .65rem;
   border-radius: 6px;
   line-height: 1.45;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: .5rem;
+}
+
+.quiz-text-choice-item.is-team-wrong {
+  opacity: .5;
+  text-decoration: line-through;
+  background: rgba(248, 81, 73, 0.1);
+  border: 1px solid rgba(248, 81, 73, 0.35);
 }
 
 /* ---- 4択（イージー） ---- */
@@ -218,6 +278,19 @@
   color: #ff9c9c;
 }
 
+.quiz-choice-btn.is-team-wrong {
+  background: rgba(248, 81, 73, 0.1);
+  border-color: rgba(248, 81, 73, 0.45);
+  color: #8b949e;
+  opacity: .6;
+  cursor: not-allowed;
+}
+
+.quiz-choice-btn.is-spectator-choice {
+  cursor: default;
+  opacity: .92;
+}
+
 .quiz-choice-btn.has-icon {
   justify-content: flex-start;
 }
@@ -229,6 +302,16 @@
   border-radius: 8px;
   background: rgba(0, 0, 0, 0.3);
   padding: 2px;
+  flex-shrink: 0;
+}
+
+.qv-wrong-badge {
+  font-size: .72rem;
+  color: #ff9c9c;
+  background: rgba(248, 81, 73, 0.22);
+  padding: .12rem .4rem;
+  border-radius: 999px;
+  margin-left: auto;
   flex-shrink: 0;
 }
 
@@ -336,7 +419,7 @@
 
 /* ---- バラエティ問題管理モーダル ---- */
 .variety-admin-modal {
-  width: min(640px, 94vw);
+  width: min(680px, 94vw);
   max-height: 88vh;
 }
 
@@ -374,6 +457,42 @@
 
 @media (max-width: 520px) {
   .variety-dummy-grid { grid-template-columns: 1fr; }
+}
+
+.v-checkbox-row {
+  display: flex;
+  align-items: center;
+  gap: .45rem;
+  cursor: pointer;
+}
+
+.v-media-box {
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: .65rem;
+  display: flex;
+  flex-direction: column;
+  gap: .45rem;
+}
+
+.v-media-row {
+  display: flex;
+  gap: .45rem;
+  align-items: flex-end;
+  flex-wrap: wrap;
+}
+
+.v-upload-col {
+  display: flex;
+  align-items: center;
+  gap: .35rem;
+}
+
+.v-file-input {
+  max-width: 165px;
+  font-size: .74rem;
+  color: #ccc;
 }
 
 .variety-list {
@@ -417,6 +536,12 @@
   color: #ffd0cd;
 }
 
+.qv-notice.info {
+  background: rgba(88, 166, 255, 0.14);
+  border-color: #58a6ff;
+  color: #cae3ff;
+}
+
 .qv-entry-grid {
   display: grid;
   grid-template-columns: 1fr 1fr;
@@ -455,6 +580,12 @@
   padding: .25rem .65rem;
   border-radius: 8px;
   border: 1px solid var(--accent-dim);
+}
+
+.qv-streamer-btn.active {
+  border-color: #bc8cff;
+  color: #e2caff;
+  background: rgba(188, 140, 255, 0.18);
 }
 
 .qv-rules-grid {
@@ -496,7 +627,7 @@
 
 .qv-teams-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(235px, 1fr));
   gap: .65rem;
   margin-bottom: .9rem;
 }
@@ -544,9 +675,42 @@
   font-weight: 700;
 }
 
+.qv-handicap-box {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: .3rem;
+  background: rgba(0, 0, 0, 0.22);
+  padding: .4rem;
+  border-radius: 7px;
+  border: 1px solid rgba(255,255,255,.07);
+}
+
+.qv-handicap-field {
+  display: flex;
+  flex-direction: column;
+  gap: .15rem;
+  font-size: .68rem;
+  color: #b8c2cc;
+}
+
+.qv-handicap-field input {
+  width: 100%;
+  padding: .22rem .3rem;
+  border-radius: 4px;
+  border: 1px solid var(--border);
+  background: #0d1117;
+  color: #fff;
+  font-size: .78rem;
+  text-align: center;
+}
+
+.qv-handicap-field input:disabled {
+  opacity: .7;
+}
+
 .qv-mini-btn {
-  padding: .25rem .5rem;
-  font-size: .74rem;
+  padding: .22rem .45rem;
+  font-size: .72rem;
   white-space: nowrap;
 }
 
@@ -558,6 +722,9 @@
 }
 
 .qv-member-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: .3rem;
   font-size: .78rem;
   padding: .2rem .5rem;
   border-radius: 999px;
@@ -571,6 +738,21 @@
   font-weight: 700;
 }
 
+.qv-transfer-chip-btn {
+  border: none;
+  background: rgba(201, 169, 110, 0.25);
+  color: var(--accent);
+  border-radius: 4px;
+  font-size: .68rem;
+  padding: .08rem .32rem;
+  cursor: pointer;
+}
+
+.qv-transfer-chip-btn:hover {
+  background: rgba(201, 169, 110, 0.45);
+  color: #fff;
+}
+
 .qv-empty-seat {
   font-size: .76rem;
   color: #9aa5b1;
@@ -581,9 +763,30 @@
   margin-top: auto;
 }
 
+.qv-host-playbar {
+  display: flex;
+  align-items: center;
+  gap: .45rem;
+  flex-wrap: wrap;
+  margin-bottom: .75rem;
+  padding: .4rem .65rem;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid var(--border);
+}
+
+.qv-host-select {
+  padding: .25rem .45rem;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: #0d1117;
+  color: #fff;
+  font-size: .8rem;
+}
+
 .qv-scoreboard {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(145px, 1fr));
   gap: .45rem;
   margin-bottom: .85rem;
 }
@@ -593,9 +796,24 @@
   border-radius: 8px;
   padding: .45rem .65rem;
   display: flex;
+  flex-direction: column;
+  gap: .2rem;
+  font-size: .84rem;
+}
+
+.qv-score-top {
+  display: flex;
   justify-content: space-between;
   align-items: center;
-  font-size: .84rem;
+  gap: .35rem;
+}
+
+.qv-score-sub {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: .74rem;
+  color: #d0d7de;
 }
 
 .qv-score-pill.buzzing {
@@ -606,8 +824,10 @@
   opacity: .55;
 }
 
-.qv-score-pill.out {
-  opacity: .4;
+.qv-score-pill.out,
+.qv-score-pill.eliminated {
+  opacity: .38;
+  filter: grayscale(0.6);
 }
 
 .qv-buzz-btn {
@@ -659,6 +879,30 @@
   color: #e6edf3;
 }
 
+.qv-spectator-panel {
+  margin-top: .85rem;
+  padding: .85rem;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px dashed var(--border);
+}
+
+.qv-spectator-label {
+  font-size: .82rem;
+  font-weight: 700;
+  color: var(--accent);
+  margin-bottom: .55rem;
+}
+
+.qv-miss-log {
+  margin-top: .65rem;
+  display: flex;
+  flex-direction: column;
+  gap: .25rem;
+  font-size: .8rem;
+  color: #ffd0cd;
+}
+
 .qv-result-team-card {
   background: var(--surface2);
   border: 1px solid var(--border);
@@ -689,10 +933,16 @@
   color: #d0d7de;
 }
 
+/* 連打しても他要素がズレないよう固定高さにする */
 .qv-stamp-timeline {
   display: flex;
   flex-direction: column;
-  gap: .4rem;
-  max-height: 150px;
+  gap: .35rem;
+  height: 130px;
   overflow-y: auto;
+  margin-top: .45rem;
+  padding: .35rem .5rem;
+  border-radius: 8px;
+  background: rgba(0, 0, 0, 0.22);
+  border: 1px solid rgba(255, 255, 255, 0.06);
 }
