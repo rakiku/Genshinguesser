@@ -161,15 +161,7 @@
     conn.on('error', err => console.warn('Guest conn error:', err));
   }
 
-  function invokeManagerBgmNext(code, playerKey, payload) {
-    const args = { code, playerKey, ...(payload || {}) };
-    if (typeof _manager.bgmNext === 'function') return _manager.bgmNext(args);
-    if (typeof _manager.triggerBgmNext === 'function') return _manager.triggerBgmNext(args);
-    if (typeof _manager.advanceBgmNext === 'function') return _manager.advanceBgmNext(args);
-    if (typeof _manager.nextBgmQuestion === 'function') return _manager.nextBgmQuestion(args);
-    throw new Error('QuizRoomManager に bgmNext メソッドが定義されていません。');
-  }
-
+  invokeManagerBgmNext
   function handleHostIncoming(conn, data) {
     if (!data || !data.type) return;
     const { type, reqId, payload } = data;
