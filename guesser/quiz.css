@@ -975,7 +975,7 @@
   background: rgba(248, 81, 73, 0.5);
   color: #fff;
 }
-/* ---- 名刺画像クイズ用スタイル ---- */
+/* ---- 名刺画像・BGMクイズ用スタイル ---- */
 .quiz-media-img.is-namecard-img {
   max-width: 380px;
   width: 100%;
@@ -1027,4 +1027,9 @@
   aspect-ratio: 21 / 10;
   object-fit: cover;
   border-radius: 6px;
+}
+
+.qv-bgm-next-btn {
+  margin-top: .65rem;
+  width: 100%;
 }
