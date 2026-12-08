@@ -161,7 +161,29 @@
     conn.on('error', err => console.warn('Guest conn error:', err));
   }
 
-  invokeManagerBgmNext
+  function invokeManagerBgmNext(code, playerKey, payload) {
+    const args = { code, playerKey, ...(payload || {}) };
+    if (typeof _manager.bgmNext === 'function') return _manager.bgmNext(args);
+    if (typeof _manager.triggerBgmNext === 'function') return _manager.triggerBgmNext(args);
+    if (typeof _manager.advanceBgmNext === 'function') return _manager.advanceBgmNext(args);
+    if (typeof _manager.nextBgmQuestion === 'function') return _manager.nextBgmQuestion(args);
+
+    const room = _manager.getRoom ? _manager.getRoom(code) : null;
+    if (room) {
+      room.resultWaitingHostOrAudio = false;
+      if (typeof room.remainingSeconds !== 'number' || room.remainingSeconds > 5) {
+        room.remainingSeconds = 5;
+      }
+      if (typeof _manager.nextRound === 'function') {
+        return _manager.nextRound({ code, playerKey });
+      }
+      if (typeof _manager.advanceRound === 'function') {
+        return _manager.advanceRound({ code, playerKey });
+      }
+    }
+    return room;
+  }
+
   function handleHostIncoming(conn, data) {
     if (!data || !data.type) return;
     const { type, reqId, payload } = data;
@@ -466,7 +488,6 @@
     _manager = null;
     const roomCode = String(code || '').trim().toUpperCase();
     const explicitEpoch = epoch ? Number(epoch) : null;
-    // コード手打ち時はホスト交代後の e2〜e10 も自動探索する
     const epochsToTry = explicitEpoch ? [explicitEpoch] : [1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
 
     return new Promise((resolve, reject) => {
