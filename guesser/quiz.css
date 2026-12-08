@@ -975,3 +975,56 @@
   background: rgba(248, 81, 73, 0.5);
   color: #fff;
 }
+/* ---- 名刺画像クイズ用スタイル ---- */
+.quiz-media-img.is-namecard-img {
+  max-width: 380px;
+  width: 100%;
+  max-height: 200px;
+}
+
+.quiz-choices-grid.is-namecard-grid,
+.quiz-text-choices.is-namecard-preview-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: .65rem;
+}
+
+@media (max-width: 520px) {
+  .quiz-choices-grid.is-namecard-grid,
+  .quiz-text-choices.is-namecard-preview-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.quiz-choice-btn.is-namecard-choice {
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: .4rem;
+  padding: .55rem;
+}
+
+.quiz-choice-btn.is-namecard-choice .quiz-choice-icon {
+  width: 100%;
+  max-width: 280px;
+  height: auto;
+  aspect-ratio: 21 / 10;
+  object-fit: cover;
+  border-radius: 8px;
+}
+
+.quiz-text-choice-item.is-namecard-preview-item {
+  flex-direction: column;
+  align-items: center;
+  padding: .5rem;
+  gap: .35rem;
+}
+
+.quiz-text-choice-img {
+  width: 100%;
+  max-width: 280px;
+  height: auto;
+  aspect-ratio: 21 / 10;
+  object-fit: cover;
+  border-radius: 6px;
+}
