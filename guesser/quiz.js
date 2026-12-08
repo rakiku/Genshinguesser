@@ -10,6 +10,7 @@ let quizRule = 'ten';       // 'ten' | 'endless' | 'challenge'
 
 let varietyQuestions = [];
 let namecardList = [];      // [{ name, fileName, imageUrl }]
+let bgmList = [];           // [{ id, title, characterName, fileName, audioUrl, answer, acceptAnswers, dummyChoices, explanation }]
 let readingMap = new Map(); // キャラ名/回答 -> [読み仮名...]
 let uniqueVarietyAnswerPool = [];
 let varietyQueue = [];
@@ -22,14 +23,21 @@ let sessionHistory = [];
 let suggestItems = [];
 let suggestIndex = -1;
 
+// ソロBGM制御タイマー
+let soloBgmDelayTimer = null;
+let soloBgmRoundToken = 0;
+
 // GitHub同期設定
 const GITHUB_OWNER = 'rakiku';
 const GITHUB_REPO  = 'Genshinguesser';
 const VARIETY_JSON_PATH = 'guesser/variety-quiz.json';
 const NAMECARD_REPO_DIR = 'files/Characters_Namecard';
+const BGM_REPO_DIR = 'files/Characters_BGM';
 const LS_VARIETY_KEY = 'genshin-guesser-variety-quiz-v1';
 const LS_NAMECARD_KEY = 'genshin-guesser-namecard-list-v1';
-const NAMECARD_CACHE_MS = 10 * 60 * 1000;
+const LS_BGM_KEY = 'genshin-guesser-bgm-list-v1';
+const ASSET_CACHE_MS = 10 * 60 * 1000;
+const SOLO_BGM_DELAY_MS = 3000;
 const ADMIN_PASS = 'Liliavanrouge0101';
 let adminClicks = 0;
 let adminClickTimer = null;
@@ -42,6 +50,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   await Promise.all([
     loadVarietyQuestions(),
     loadNamecardList(),
+    loadBgmList(),
   ]);
   rebuildVarietyHelpers();
   bindSetupUI();
@@ -64,7 +73,7 @@ function parseQueryParams() {
 }
 
 // ---------------------------------------------------------------------------
-// バラエティ問題 & 名刺ファイル一覧ロード
+// バラエティ問題 & 名刺・BGMファイル一覧ロード
 // ---------------------------------------------------------------------------
 async function loadVarietyQuestions() {
   try {
@@ -89,59 +98,142 @@ async function loadVarietyQuestions() {
   }
 }
 
-async function loadNamecardList() {
+async function fetchRepoDirWithCache(repoDir, cacheKey) {
   let cachedItems = [];
   let cacheFresh = false;
   try {
-    const raw = localStorage.getItem(LS_NAMECARD_KEY);
+    const raw = localStorage.getItem(cacheKey);
     if (raw) {
       const parsed = JSON.parse(raw);
       if (parsed && Array.isArray(parsed.items) && parsed.items.length > 0) {
         cachedItems = parsed.items;
-        cacheFresh = (Date.now() - Number(parsed.fetchedAt || 0)) < NAMECARD_CACHE_MS;
+        cacheFresh = (Date.now() - Number(parsed.fetchedAt || 0)) < ASSET_CACHE_MS;
       }
     }
   } catch (e) { /* noop */ }
 
   if (cacheFresh) {
-    namecardList = cachedItems;
-    return;
+    return cachedItems;
   }
 
   try {
-    const apiUrl = `https://api.github.com/repos/${GITHUB_OWNER}/${GITHUB_REPO}/contents/${NAMECARD_REPO_DIR}`;
+    const apiUrl = `https://api.github.com/repos/${GITHUB_OWNER}/${GITHUB_REPO}/contents/${repoDir}`;
     const res = await fetch(apiUrl);
     if (res.ok) {
       const files = await res.json();
       if (Array.isArray(files)) {
-        const list = [];
-        files.forEach(f => {
-          if (!f || !f.name) return;
-          const m = f.name.match(/^(.+?)名刺\.(png|jpe?g|webp)$/i);
-          if (m) {
-            list.push({
-              name: m[1],
-              fileName: f.name,
-              imageUrl: `../${NAMECARD_REPO_DIR}/${encodeURIComponent(f.name)}`,
-            });
-          }
-        });
-        if (list.length > 0) {
-          namecardList = list;
-          localStorage.setItem(LS_NAMECARD_KEY, JSON.stringify({
-            fetchedAt: Date.now(),
-            items: list,
-          }));
-          return;
-        }
+        return { files, cachedItems };
       }
     }
   } catch (e) {
-    console.warn('名刺画像一覧の取得に失敗しました:', e);
+    console.warn(`${repoDir} の一覧取得に失敗しました:`, e);
+  }
+
+  return { files: null, cachedItems };
+}
+
+async function loadNamecardList() {
+  const result = await fetchRepoDirWithCache(NAMECARD_REPO_DIR, LS_NAMECARD_KEY);
+  if (Array.isArray(result)) {
+    namecardList = result;
+    return;
+  }
+
+  const { files, cachedItems } = result;
+  if (Array.isArray(files)) {
+    const list = [];
+    files.forEach(f => {
+      if (!f || !f.name) return;
+      const m = f.name.match(/^(.+?)名刺\.(png|jpe?g|webp)$/i);
+      if (m) {
+        list.push({
+          name: m[1],
+          fileName: f.name,
+          imageUrl: `../${NAMECARD_REPO_DIR}/${encodeURIComponent(f.name)}`,
+        });
+      }
+    });
+    if (list.length > 0) {
+      namecardList = list;
+      localStorage.setItem(LS_NAMECARD_KEY, JSON.stringify({
+        fetchedAt: Date.now(),
+        items: list,
+      }));
+      return;
+    }
   }
 
   if (cachedItems.length > 0) {
     namecardList = cachedItems;
+  }
+}
+
+function parseBgmFileInfo(fileName) {
+  const stripped = String(fileName || '').replace(/\.(mp3|ogg|wav|m4a|flac|webm)$/i, '').trim();
+  if (!stripped) return null;
+  const parts = stripped.split(/\s*[-–—_]\s*/).filter(Boolean);
+  const answer = parts[0] || stripped;
+  const title = parts.length > 1 ? parts.slice(1).join(' - ') : stripped;
+  return {
+    title,
+    answer,
+  };
+}
+
+async function loadBgmList() {
+  const result = await fetchRepoDirWithCache(BGM_REPO_DIR, LS_BGM_KEY);
+  if (Array.isArray(result)) {
+    bgmList = result;
+    return;
+  }
+
+  const { files, cachedItems } = result;
+  const chars = (typeof CHARACTERS !== 'undefined' && Array.isArray(CHARACTERS)) ? CHARACTERS : [];
+  const charNames = chars.map(c => c && c.name).filter(Boolean);
+
+  if (Array.isArray(files)) {
+    const rawEntries = [];
+    files.forEach(f => {
+      if (!f || f.type === 'dir' || !f.name) return;
+      if (!/\.(mp3|ogg|wav|m4a|flac|webm)$/i.test(f.name)) return;
+      const parsed = parseBgmFileInfo(f.name);
+      if (!parsed) return;
+      rawEntries.push({
+        id: `bgm_file_${f.name}`,
+        title: parsed.title,
+        answer: parsed.answer,
+        fileName: f.name,
+        audioUrl: `../${BGM_REPO_DIR}/${encodeURIComponent(f.name)}`,
+      });
+    });
+
+    const candidateAnswers = [...new Set([
+      ...rawEntries.map(x => x.answer),
+      ...charNames,
+    ])];
+
+    const list = rawEntries.map(item => {
+      const fallbackDummies = shuffleArray(candidateAnswers.filter(n => n !== item.answer)).slice(0, 3);
+      return {
+        ...item,
+        question: 'このBGMのキャラクター・テーマ（解答）はどれ？',
+        dummyChoices: fallbackDummies,
+        explanation: `ファイル「${item.fileName}」の正解は「${item.answer}」です。`,
+      };
+    });
+
+    if (list.length > 0) {
+      bgmList = list;
+      localStorage.setItem(LS_BGM_KEY, JSON.stringify({
+        fetchedAt: Date.now(),
+        items: list,
+      }));
+      return;
+    }
+  }
+
+  if (cachedItems.length > 0) {
+    bgmList = cachedItems;
   }
 }
 
@@ -152,7 +244,6 @@ function katakanaToHiraganaLocal(src) {
 function rebuildVarietyHelpers() {
   readingMap = new Map();
 
-  // variety-quiz.json 内の既存キャラ名・読み仮名を収集
   for (const v of varietyQuestions) {
     if (!v || !v.answer || v.type === 'namecard_who' || v.type === 'namecard_which') continue;
     const list = readingMap.get(v.answer) || [];
@@ -164,7 +255,6 @@ function rebuildVarietyHelpers() {
     readingMap.set(v.answer, list);
   }
 
-  // data.js の CHARACTERS からも名前・displayNames を補強
   const chars = (typeof CHARACTERS !== 'undefined' && Array.isArray(CHARACTERS)) ? CHARACTERS : [];
   for (const c of chars) {
     if (!c || !c.name) continue;
@@ -179,9 +269,8 @@ function rebuildVarietyHelpers() {
     readingMap.set(c.name, list);
   }
 
-  // サジェスト用の重複なし回答プールを構築
   const map = new Map();
-  for (const v of getExpandedVarietyQuestions()) {
+  for (const v of [...getExpandedVarietyQuestions(), ...bgmList]) {
     if (!v || !v.answer || v.type === 'namecard_which') continue;
     const ans = v.type === 'namecard_who' ? v._namecardTarget.name : v.answer;
     if (!ans) continue;
@@ -217,6 +306,18 @@ function getExpandedVarietyQuestions() {
     }
   }
   return expanded;
+}
+
+function getBgmSourcePool() {
+  const jsonBgm = getExpandedVarietyQuestions().filter(v => Boolean(v && v.audioUrl));
+  const combined = [...bgmList, ...jsonBgm];
+  const seen = new Set();
+  return combined.filter(item => {
+    const key = item.audioUrl || item.id;
+    if (!key || seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
 }
 
 function buildVarietyQuestionObject(v, kindOverride = null) {
@@ -285,7 +386,15 @@ function buildVarietyQuestionObject(v, kindOverride = null) {
   }
 
   // ③ 通常のバラエティ・BGM問題
-  const dummies = (v.dummyChoices || []).filter(Boolean).slice(0, 3);
+  let dummies = (v.dummyChoices || []).filter(Boolean).slice(0, 3);
+  if (targetKind === 'bgm' && dummies.length < 3) {
+    const pool = getBgmSourcePool().map(x => x.answer).filter(a => a && a !== v.answer);
+    for (const cand of shuffleArray(pool)) {
+      if (!dummies.includes(cand)) dummies.push(cand);
+      if (dummies.length >= 3) break;
+    }
+  }
+
   const isChoiceText = Boolean(
     v.showChoicesBeforeBuzz ||
     v.forceChoice ||
@@ -299,7 +408,7 @@ function buildVarietyQuestionObject(v, kindOverride = null) {
     answer: v.answer,
     forceChoice: isChoiceText,
     showChoicesBeforeBuzz: Boolean(v.showChoicesBeforeBuzz),
-    acceptAnswers: v.acceptAnswers || [],
+    acceptAnswers: v.acceptAnswers || getCharAcceptAnswers(v.answer),
     choices: shuffleArray([v.answer, ...dummies]),
     choiceDetails: [],
     varietyAnswerPool: uniqueVarietyAnswerPool,
@@ -520,11 +629,10 @@ function syncSetupButtons() {
 // クイズ進行
 // ---------------------------------------------------------------------------
 function getSoloSourcePool() {
-  const expanded = getExpandedVarietyQuestions();
   if (quizKind === 'bgm') {
-    return expanded.filter(v => Boolean(v.audioUrl));
+    return getBgmSourcePool();
   }
-  return expanded;
+  return getExpandedVarietyQuestions();
 }
 
 function startQuizSession() {
@@ -534,7 +642,7 @@ function startQuizSession() {
     return;
   }
   if (quizKind === 'bgm' && pool.length === 0) {
-    alert('BGMクイズ（音声付き問題）がまだ登録されていません。管理画面（🔐）から音声URL付きの問題を追加してください。');
+    alert('BGMクイズ（音声付き問題）がまだ登録されていません。files/Characters_BGM/ に音声を追加するか、管理画面（🔐）から音声URL付きの問題を追加してください。');
     return;
   }
 
@@ -576,6 +684,7 @@ function buildNextQuestion() {
 function loadNextQuestion() {
   answeredCurrent = false;
   questionNumber++;
+  soloBgmRoundToken++;
   currentQuestion = buildNextQuestion();
 
   if (!currentQuestion) {
@@ -609,6 +718,13 @@ function isNamecardUrl(url) {
   return String(url || '').includes('Characters_Namecard');
 }
 
+function clearSoloBgmDelayTimer() {
+  if (soloBgmDelayTimer) {
+    clearTimeout(soloBgmDelayTimer);
+    soloBgmDelayTimer = null;
+  }
+}
+
 function renderSoloMedia(media) {
   const box = document.getElementById('quizMediaBox');
   if (!box) return;
@@ -630,17 +746,32 @@ function renderSoloMedia(media) {
     box.appendChild(img);
   }
   if (media.audioUrl) {
+    const isBgmMode = quizKind === 'bgm';
     const badge = document.createElement('span');
     badge.className = 'quiz-bgm-badge';
-    badge.textContent = '🎶 BGM再生中';
+    badge.id = 'soloBgmBadge';
+    badge.textContent = isBgmMode ? '⏳ 3秒後にBGM再生開始…' : '🎶 BGM再生中';
+
     const audio = document.createElement('audio');
     audio.src = media.audioUrl;
     audio.controls = true;
-    audio.autoplay = true;
+    audio.loop = isBgmMode;
+    audio.autoplay = !isBgmMode;
     audio.className = 'quiz-media-audio';
     audio.id = 'soloMediaAudio';
     box.append(badge, audio);
-    audio.play().catch(() => {});
+
+    if (isBgmMode) {
+      const token = soloBgmRoundToken;
+      soloBgmDelayTimer = setTimeout(() => {
+        if (token !== soloBgmRoundToken) return;
+        badge.textContent = '🎶 BGMループ再生中';
+        audio.loop = true;
+        audio.play().catch(() => {});
+      }, SOLO_BGM_DELAY_MS);
+    } else {
+      audio.play().catch(() => {});
+    }
   }
   if (media.videoUrl) {
     const video = document.createElement('video');
@@ -655,8 +786,14 @@ function renderSoloMedia(media) {
 }
 
 function stopSoloMedia() {
+  clearSoloBgmDelayTimer();
   const audio = document.getElementById('soloMediaAudio');
-  if (audio) { try { audio.pause(); } catch (e) { /* noop */ } }
+  if (audio) {
+    try {
+      audio.pause();
+      audio.currentTime = 0;
+    } catch (e) { /* noop */ }
+  }
   const video = document.getElementById('soloMediaVideo');
   if (video) { try { video.pause(); } catch (e) { /* noop */ } }
 }
@@ -670,7 +807,6 @@ function renderQuestionCard() {
     currentQuestion.choiceDetails.some(c => isNamecardUrl(c.iconUrl))
   );
 
-  // ノーマル/ハード用：選択式問題の選択肢テキスト（または画像）表示
   const textChoicesEl = document.getElementById('quizTextChoices');
   if (textChoicesEl) {
     textChoicesEl.innerHTML = '';
@@ -705,7 +841,6 @@ function renderQuestionCard() {
     }
   }
 
-  // アイコンヒント
   const iconsRow = document.getElementById('quizIconsRow');
   iconsRow.innerHTML = '';
   if (currentQuestion.hintIcons && currentQuestion.hintIcons.length > 0) {
@@ -726,7 +861,6 @@ function renderQuestionCard() {
     iconsRow.classList.add('hidden');
   }
 
-  // フィードバック初期化
   const fb = document.getElementById('quizFeedback');
   fb.classList.add('hidden');
   fb.textContent = '';
@@ -843,6 +977,7 @@ function bindPlayUI() {
   });
 
   document.getElementById('quizNextBtn')?.addEventListener('click', () => {
+    stopSoloMedia();
     if (shouldEndSession()) {
       showFinalResult();
     } else {
@@ -911,7 +1046,6 @@ function submitAnswer(value, clickedBtn = null) {
   let trimmed = String(value || '').trim();
   if (!trimmed) return;
 
-  // 画像4択問題で全角数字や「○番」が入力された場合、ノーマルモードでも通るよう正規化
   if (currentQuestion?.choiceDetails?.some(c => isNamecardUrl(c.iconUrl))) {
     trimmed = trimmed
       .replace(/[１２３４]/g, s => String.fromCharCode(s.charCodeAt(0) - 0xFEE0))
@@ -920,7 +1054,21 @@ function submitAnswer(value, clickedBtn = null) {
 
   answeredCurrent = true;
   closeQuizSuggest();
-  stopSoloMedia();
+  clearSoloBgmDelayTimer();
+
+  const audio = document.getElementById('soloMediaAudio');
+  if (audio) {
+    if (quizKind === 'bgm') {
+      audio.loop = true;
+      if (audio.paused) audio.play().catch(() => {});
+      const badge = document.getElementById('soloBgmBadge');
+      if (badge) badge.textContent = '🎶 解説中もBGMループ再生中（「次の問題へ」まで継続）';
+    } else {
+      try { audio.pause(); } catch (e) { /* noop */ }
+    }
+  }
+  const video = document.getElementById('soloMediaVideo');
+  if (video) { try { video.pause(); } catch (e) { /* noop */ } }
 
   const isCorrect = window.GenshinQuizEngine.checkQuizAnswer(currentQuestion, trimmed, quizDiff);
   if (isCorrect) {
@@ -1210,3 +1358,4 @@ function escapeHtml(str) {
 
 window.getQuizVarietyQuestions = () => getExpandedVarietyQuestions();
 window.buildGenshinVarietyQuestion = buildVarietyQuestionObject;
+window.getQuizBgmQuestions = () => getBgmSourcePool();
