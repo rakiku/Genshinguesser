@@ -1,4 +1,3 @@
-
 (function (root) {
   const PEER_PREFIX = 'genshin-quiz-p2p-';
   const PEERJS_CDN_URL = 'https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js';
@@ -162,6 +161,15 @@
     conn.on('error', err => console.warn('Guest conn error:', err));
   }
 
+  function invokeManagerBgmNext(code, playerKey, payload) {
+    const args = { code, playerKey, ...(payload || {}) };
+    if (typeof _manager.bgmNext === 'function') return _manager.bgmNext(args);
+    if (typeof _manager.triggerBgmNext === 'function') return _manager.triggerBgmNext(args);
+    if (typeof _manager.advanceBgmNext === 'function') return _manager.advanceBgmNext(args);
+    if (typeof _manager.nextBgmQuestion === 'function') return _manager.nextBgmQuestion(args);
+    throw new Error('QuizRoomManager に bgmNext メソッドが定義されていません。');
+  }
+
   function handleHostIncoming(conn, data) {
     if (!data || !data.type) return;
     const { type, reqId, payload } = data;
@@ -227,6 +235,13 @@
         reply({ ok: true, isCorrect });
         broadcastState();
         broadcastEvent('quiz:phase_changed', { phase: room.phase, roundNumber: room.roundNumber, lastAction: room.lastAction });
+      } else if (type === 'game:bgm_next') {
+        const room = invokeManagerBgmNext(code, senderKey, payload) || _manager.getRoom(code);
+        reply({ ok: true });
+        broadcastState();
+        if (room) {
+          broadcastEvent('quiz:phase_changed', { phase: room.phase, roundNumber: room.roundNumber, lastAction: room.lastAction });
+        }
       } else if (type === 'stamp:send') {
         const { entry } = _manager.sendStamp({ code, playerKey: senderKey, stamp: payload?.stamp });
         reply({ ok: true });
@@ -707,6 +722,13 @@
           broadcastState();
           broadcastEvent('quiz:phase_changed', { phase: room.phase, roundNumber: room.roundNumber, lastAction: room.lastAction });
           return Promise.resolve({ ok: true, isCorrect });
+        } else if (type === 'game:bgm_next') {
+          const room = invokeManagerBgmNext(code, key, payload) || _manager.getRoom(code);
+          broadcastState();
+          if (room) {
+            broadcastEvent('quiz:phase_changed', { phase: room.phase, roundNumber: room.roundNumber, lastAction: room.lastAction });
+          }
+          return Promise.resolve({ ok: true });
         } else if (type === 'stamp:send') {
           const { entry } = _manager.sendStamp({ code, playerKey: key, stamp: payload.stamp });
           broadcastEvent('quiz:stamp', entry);
@@ -809,6 +831,7 @@
     buzz: buzzPhaseId => sendAction('game:buzz', { buzzPhaseId }),
     confirmAnswerReady: () => sendAction('game:answer_ready'),
     submitAnswer: answerText => sendAction('game:submit_answer', { answerText }),
+    bgmNext: payload => sendAction('game:bgm_next', payload || {}),
     sendStamp: stamp => sendAction('stamp:send', { stamp }),
   };
 })(typeof globalThis !== 'undefined' ? globalThis : this);
