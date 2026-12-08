@@ -73,6 +73,10 @@
     },
   };
 
+  function isNamecardUrl(url) {
+    return String(url || '').includes('Characters_Namecard');
+  }
+
   document.addEventListener('DOMContentLoaded', () => {
     initQuizVersus();
   });
@@ -378,6 +382,48 @@
     return c;
   }
 
+  function buildVarietyRoomQuestion(v, kindName, prefix) {
+    if (typeof window.buildGenshinVarietyQuestion === 'function') {
+      const built = window.buildGenshinVarietyQuestion(v, kindName);
+      return {
+        uniqueKey: `${prefix}:${v.id || v.question}`,
+        kind: built.kind,
+        question: built.question,
+        answer: built.answer,
+        showChoicesBeforeBuzz: Boolean(built.showChoicesBeforeBuzz),
+        acceptAnswers: built.acceptAnswers || [],
+        choices: built.choices,
+        choiceDetails: built.choiceDetails || [],
+        hintIcons: built.hintIcons || [],
+        media: built.media ? {
+          imageUrl: built.media.imageUrl || '',
+          audioUrl: built.media.audioUrl || '',
+          videoUrl: built.media.videoUrl || '',
+        } : null,
+        explanation: built.explanation,
+      };
+    }
+
+    const dummies = (v.dummyChoices || []).filter(Boolean).slice(0, 3);
+    return {
+      uniqueKey: `${prefix}:${v.id || v.question}`,
+      kind: kindName,
+      question: v.question,
+      answer: v.answer,
+      showChoicesBeforeBuzz: Boolean(v.showChoicesBeforeBuzz),
+      acceptAnswers: v.acceptAnswers || [],
+      choices: shuffle([v.answer, ...dummies]),
+      choiceDetails: [],
+      hintIcons: [],
+      media: (v.imageUrl || v.audioUrl || v.videoUrl) ? {
+        imageUrl: v.imageUrl || '',
+        audioUrl: v.audioUrl || '',
+        videoUrl: v.videoUrl || '',
+      } : null,
+      explanation: v.explanation || `正解は「${v.answer}」です。`,
+    };
+  }
+
   function generateQuestionForRoom(rules, usedKeys) {
     const varietyList = getVarietyList();
     const bgmList = varietyList.filter(v => Boolean(v.audioUrl));
@@ -396,48 +442,14 @@
       let candidates = bgmList.filter(v => !usedKeys.has(`bgm:${v.id || v.question}`));
       if (candidates.length === 0) candidates = bgmList;
       const v = candidates[Math.floor(Math.random() * candidates.length)];
-      const dummies = (v.dummyChoices || []).filter(Boolean).slice(0, 3);
-      return {
-        uniqueKey: `bgm:${v.id || v.question}`,
-        kind: 'bgm',
-        question: v.question,
-        answer: v.answer,
-        showChoicesBeforeBuzz: Boolean(v.showChoicesBeforeBuzz),
-        acceptAnswers: v.acceptAnswers || [],
-        choices: shuffle([v.answer, ...dummies]),
-        choiceDetails: [],
-        hintIcons: [],
-        media: {
-          imageUrl: v.imageUrl || '',
-          audioUrl: v.audioUrl || '',
-          videoUrl: v.videoUrl || '',
-        },
-        explanation: v.explanation || `正解は「${v.answer}」です。`,
-      };
+      return buildVarietyRoomQuestion(v, 'bgm', 'bgm');
     }
 
     if (kind === 'variety') {
       let candidates = varietyList.filter(v => !usedKeys.has(`v:${v.id || v.question}`));
       if (candidates.length === 0) candidates = varietyList;
       const v = candidates[Math.floor(Math.random() * candidates.length)];
-      const dummies = (v.dummyChoices || []).filter(Boolean).slice(0, 3);
-      return {
-        uniqueKey: `v:${v.id || v.question}`,
-        kind: 'variety',
-        question: v.question,
-        answer: v.answer,
-        showChoicesBeforeBuzz: Boolean(v.showChoicesBeforeBuzz),
-        acceptAnswers: v.acceptAnswers || [],
-        choices: shuffle([v.answer, ...dummies]),
-        choiceDetails: [],
-        hintIcons: [],
-        media: (v.imageUrl || v.audioUrl || v.videoUrl) ? {
-          imageUrl: v.imageUrl || '',
-          audioUrl: v.audioUrl || '',
-          videoUrl: v.videoUrl || '',
-        } : null,
-        explanation: v.explanation || `正解は「${v.answer}」です。`,
-      };
+      return buildVarietyRoomQuestion(v, 'variety', 'v');
     }
 
     const genreMap = {
@@ -514,7 +526,6 @@
       showVersusScreen('lobby');
     } catch (e) {
       sessionStorage.removeItem(LS_SESSION_PREFIX + code);
-      // 招待URLのepochで失敗した場合はコード自動探索でもう1回試みる
       if (inviteEpochParam) {
         inviteEpochParam = null;
         try {
@@ -998,34 +1009,66 @@
 
     const textChoicesEl = document.getElementById('qvTextChoices');
     if (textChoicesEl) {
-      const showPreChoices = Boolean(
-        snap.phase !== 'round_result' &&
-        snap.question?.isChoiceQuestion &&
-        !snap.question?.hiddenByRule &&
-        Array.isArray(snap.question?.choices) &&
-        snap.question.choices.length > 0
+      const hasPreChoiceImages = Boolean(
+        snap.question?.choiceDetails &&
+        snap.question.choiceDetails.some(c => isNamecardUrl(c.iconUrl))
       );
+      const showPreChoices = Boolean(
+        (snap.phase !== 'round_result' &&
+          (snap.question?.isChoiceQuestion || hasPreChoiceImages) &&
+          !snap.question?.hiddenByRule &&
+          Array.isArray(snap.question?.choices) &&
+          snap.question.choices.length > 0) ||
+        (snap.phase === 'round_result' && hasPreChoiceImages)
+      );
+
       if (showPreChoices) {
         const myWrong = new Set(snap.myTeamWrongChoices || []);
         textChoicesEl.innerHTML = '';
-        snap.question.choices.forEach((choice, idx) => {
-          const isWrong = myWrong.has(choice);
-          const div = document.createElement('div');
-          div.className = `quiz-text-choice-item${isWrong ? ' is-team-wrong' : ''}`;
-          const sp = document.createElement('span');
-          sp.textContent = `${idx + 1}. ${choice}`;
-          div.appendChild(sp);
-          if (isWrong) {
-            const b = document.createElement('span');
-            b.className = 'qv-wrong-badge';
-            b.textContent = '❌ 味方誤答済';
-            div.appendChild(b);
-          }
-          textChoicesEl.appendChild(div);
-        });
+        textChoicesEl.classList.toggle('is-namecard-preview-grid', hasPreChoiceImages);
+
+        if (hasPreChoiceImages) {
+          snap.question.choiceDetails.forEach(c => {
+            const isWrong = snap.phase !== 'round_result' && myWrong.has(c.label);
+            const div = document.createElement('div');
+            div.className = `quiz-text-choice-item is-namecard-preview-item${isWrong ? ' is-team-wrong' : ''}`;
+            const num = document.createElement('strong');
+            num.textContent = `${c.label}.`;
+            const img = document.createElement('img');
+            img.src = c.iconUrl;
+            img.alt = `選択肢 ${c.label}`;
+            img.className = 'quiz-text-choice-img';
+            img.onerror = () => img.remove();
+            div.append(num, img);
+            if (isWrong) {
+              const b = document.createElement('span');
+              b.className = 'qv-wrong-badge';
+              b.textContent = '❌ 味方誤答済';
+              div.appendChild(b);
+            }
+            textChoicesEl.appendChild(div);
+          });
+        } else {
+          snap.question.choices.forEach((choice, idx) => {
+            const isWrong = myWrong.has(choice);
+            const div = document.createElement('div');
+            div.className = `quiz-text-choice-item${isWrong ? ' is-team-wrong' : ''}`;
+            const sp = document.createElement('span');
+            sp.textContent = `${idx + 1}. ${choice}`;
+            div.appendChild(sp);
+            if (isWrong) {
+              const b = document.createElement('span');
+              b.className = 'qv-wrong-badge';
+              b.textContent = '❌ 味方誤答済';
+              div.appendChild(b);
+            }
+            textChoicesEl.appendChild(div);
+          });
+        }
         textChoicesEl.classList.remove('hidden');
       } else {
         textChoicesEl.classList.add('hidden');
+        textChoicesEl.classList.remove('is-namecard-preview-grid');
         textChoicesEl.innerHTML = '';
       }
     }
@@ -1049,6 +1092,7 @@
       if (cg) {
         cg.innerHTML = '';
         cg.dataset.renderedTag = '';
+        cg.classList.remove('is-namecard-grid');
       }
     }
 
@@ -1184,7 +1228,7 @@
         img.src = media.imageUrl;
         img.alt = '問題画像';
         img.id = 'qvMediaImg';
-        img.className = 'quiz-media-img';
+        img.className = `quiz-media-img${isNamecardUrl(media.imageUrl) ? ' is-namecard-img' : ''}`;
         img.onerror = () => img.remove();
         box.appendChild(img);
       }
@@ -1257,17 +1301,20 @@
       ? snap.question.choiceDetails
       : (snap.question?.choices || []).map(c => ({ label: c, iconUrl: '' }));
 
+    const hasNamecard = items.some(c => isNamecardUrl(c.iconUrl));
+    grid.classList.toggle('is-namecard-grid', hasNamecard);
     grid.innerHTML = '';
     items.forEach(c => {
       const div = document.createElement('div');
       div.className = 'quiz-choice-btn is-spectator-choice';
       if (c.iconUrl) {
         div.classList.add('has-icon');
+        if (isNamecardUrl(c.iconUrl)) div.classList.add('is-namecard-choice');
         const img = document.createElement('img');
         img.src = c.iconUrl;
         img.alt = c.label;
         img.className = 'quiz-choice-icon';
-        img.onerror = () => { img.remove(); div.classList.remove('has-icon'); };
+        img.onerror = () => { img.remove(); div.classList.remove('has-icon', 'is-namecard-choice'); };
         div.appendChild(img);
       }
       const sp = document.createElement('span');
@@ -1297,6 +1344,9 @@
       ? snap.question.choiceDetails
       : (snap.question?.choices || []).map(c => ({ label: c, iconUrl: '' }));
 
+    const hasNamecard = items.some(c => isNamecardUrl(c.iconUrl));
+    grid.classList.toggle('is-namecard-grid', hasNamecard);
+
     items.forEach(c => {
       const isTeamWrong = wrongSet.has(c.label);
       const btn = document.createElement('button');
@@ -1306,11 +1356,12 @@
 
       if (c.iconUrl) {
         btn.classList.add('has-icon');
+        if (isNamecardUrl(c.iconUrl)) btn.classList.add('is-namecard-choice');
         const img = document.createElement('img');
         img.src = c.iconUrl;
         img.alt = c.label;
         img.className = 'quiz-choice-icon';
-        img.onerror = () => { img.remove(); btn.classList.remove('has-icon'); };
+        img.onerror = () => { img.remove(); btn.classList.remove('has-icon', 'is-namecard-choice'); };
         btn.appendChild(img);
       }
 
