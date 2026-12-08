@@ -10,7 +10,7 @@ let quizRule = 'ten';       // 'ten' | 'endless' | 'challenge'
 
 let varietyQuestions = [];
 let namecardList = [];      // [{ name, fileName, imageUrl }]
-let bgmList = [];           // [{ id, title, characterName, fileName, audioUrl, answer, acceptAnswers, dummyChoices, explanation }]
+let bgmList = [];           // [{ id, type, genre, title, vol, detail, characterName, fileName, audioUrl, question, answer, dummyChoices, explanation }]
 let readingMap = new Map(); // キャラ名/回答 -> [読み仮名...]
 let uniqueVarietyAnswerPool = [];
 let varietyQueue = [];
@@ -35,12 +35,152 @@ const NAMECARD_REPO_DIR = 'files/Characters_Namecard';
 const BGM_REPO_DIR = 'files/Characters_BGM';
 const LS_VARIETY_KEY = 'genshin-guesser-variety-quiz-v1';
 const LS_NAMECARD_KEY = 'genshin-guesser-namecard-list-v1';
-const LS_BGM_KEY = 'genshin-guesser-bgm-list-v1';
+const LS_BGM_KEY = 'genshin-guesser-bgm-list-v2';
 const ASSET_CACHE_MS = 10 * 60 * 1000;
 const SOLO_BGM_DELAY_MS = 3000;
 const ADMIN_PASS = 'Liliavanrouge0101';
 let adminClicks = 0;
 let adminClickTimer = null;
+
+// 122曲メタデータ（PV曲8曲は characterName: '' にして bgm_character 対象外）
+const BGM_TRACK_META = [
+  { title: 'Hot Spring Affection', vol: 'Vol.5', detail: 'ムアラニ（エピソード「最高の観光体験」）', characterName: 'ムアラニ' },
+  { title: 'Lights on Me', vol: 'Vol.5', detail: 'シロネン（エピソード「燃え盛る歌」）', characterName: 'シロネン' },
+  { title: 'お嬢様のお出まし', vol: 'Vol.5', detail: 'ナヴィア（エピソード「非公式の追捕」）', characterName: 'ナヴィア' },
+  { title: 'そよ風の吐息', vol: 'Vol.5', detail: 'イベントPV「シムランカの祝福」', characterName: '' },
+  { title: 'ついに止む雨', vol: 'Vol.4', detail: '白朮（実戦紹介「治病求本」）', characterName: '白朮' },
+  { title: 'ほら！わたくしの夏の夜のガーデン', vol: 'Vol.1', detail: 'フィッシュル（実戦紹介「フィッシュルはまだ負けられない」）', characterName: 'フィッシュル' },
+  { title: 'まだ陽は昇らない', vol: 'Vol.5', detail: 'クロリンデ（実戦紹介「燭影の夜巡り」）', characterName: 'クロリンデ' },
+  { title: 'むじむじ大作戦', vol: 'Vol.2', detail: '早柚（実戦紹介「嗚呼流・影貉遁」）', characterName: '早柚' },
+  { title: 'アビディアを巡る風', vol: 'Vol.3', detail: 'ティナリ（実戦紹介「芳しい荃を巡りて」）', characterName: 'ティナリ' },
+  { title: 'アヤックスからの返信', vol: 'Vol.1', detail: 'タルタリヤ（エピソード「スネージナヤへの手紙」）', characterName: 'タルタリヤ' },
+  { title: 'インフィニティ・コスモ', vol: 'Vol.5', detail: 'シトラリ（エピソード「彼女の色」）', characterName: 'シトラリ' },
+  { title: 'エアリアル・ノート', vol: 'Vol.5', detail: 'エミリエ（実戦紹介「虹色の跡」）', characterName: 'エミリエ' },
+  { title: 'スペシャルドリンク', vol: 'Vol.1', detail: 'ディオナ（実戦紹介「酒造業キラー」）', characterName: 'ディオナ' },
+  { title: 'スラサタンナ幻想曲', vol: 'Vol.3', detail: 'ナヒーダ（実戦紹介「無垠無憂」）', characterName: 'ナヒーダ' },
+  { title: 'ナキウサギのステップ', vol: 'Vol.5', detail: 'カチーナ（エピソード「輝く石のダンス」）', characterName: 'カチーナ' },
+  { title: 'パルファンの内緒話', vol: 'Vol.5', detail: 'エミリエ（エピソード「証言」）', characterName: 'エミリエ' },
+  { title: 'ホオラウナ・アロハ！', vol: 'Vol.5', detail: 'ムアラニ（実戦紹介「友達をたくさん作ろう」）', characterName: 'ムアラニ' },
+  { title: 'ロマリ・タイム！', vol: 'Vol.5', detail: 'シグウィン（エピソード「甘く苦い癒し」）', characterName: 'シグウィン' },
+  { title: '七つの帷の雨', vol: 'Vol.5', detail: 'オロルン（エピソード「測り難き色彩」）', characterName: 'オロルン' },
+  { title: '七域の蓮華', vol: 'Vol.3', detail: 'ニィロウ（実戦紹介「蓮舞のすがた」）', characterName: 'ニィロウ' },
+  { title: '万民の頌歌', vol: 'Vol.4', detail: 'フリーナ（実戦紹介「劇中人」）', characterName: 'フリーナ' },
+  { title: '九弓の絃楽', vol: 'Vol.3', detail: 'セノ（エピソード「命により、罪を課す」）', characterName: 'セノ' },
+  { title: '九徹の先見', vol: 'Vol.4', detail: '放浪者（実戦紹介「今昔孤独」）', characterName: '放浪者' },
+  { title: '今宵、星の旅路へ', vol: 'Vol.3', detail: 'レイラ（実戦紹介「彼方に輝く星の軌跡」）', characterName: 'レイラ' },
+  { title: '俺様に注目だぁ！', vol: 'Vol.3', detail: '荒瀧一斗（エピソード「どうせ演じるならこうでなくちゃなァッ！」）', characterName: '荒瀧一斗' },
+  { title: '借風の奏', vol: 'Vol.5', detail: '閑雲（実戦紹介「逍遥、風の如く」）', characterName: '閑雲' },
+  { title: '創生の霊智', vol: 'Vol.1', detail: 'アルベド（実戦紹介「スケッチと創生」）', characterName: 'アルベド' },
+  { title: '力強い法、恐るべき神よ', vol: 'Vol.5', detail: 'クロリンデ（エピソード「最後の保険」）', characterName: 'クロリンデ' },
+  { title: '千載の時を継ぐ想い', vol: 'Vol.4', detail: 'アルハイゼン（実戦紹介「三思後行」）', characterName: 'アルハイゼン' },
+  { title: '古海が再び湧き上がる時', vol: 'Vol.4', detail: 'ヌヴィレット（実戦紹介「万水は一に帰す」）', characterName: 'ヌヴィレット' },
+  { title: '夜明けの輝き', vol: 'Vol.4', detail: 'ディシア（エピソード「砂境の晨光」）', characterName: 'ディシア' },
+  { title: '天狐の幻術', vol: 'Vol.3', detail: '八重神子（実戦紹介「仙狐宮司異聞録」）', characterName: '八重神子' },
+  { title: '天路遥々', vol: 'Vol.4', detail: 'カーヴェ（実戦紹介「篤厚なる天穹の織り手」）', characterName: 'カーヴェ' },
+  { title: '妄念と執念', vol: 'Vol.2', detail: '雷電将軍（実戦紹介「浄土裁断」）', characterName: '雷電将軍' },
+  { title: '妙浄の心', vol: 'Vol.4', detail: '関連PV「本を閉じ、花を寄せる」', characterName: '' },
+  { title: '寒晶の夢', vol: 'Vol.4', detail: 'フレミネ（エピソード「深潭に響く幽寂の音」）', characterName: 'フレミネ' },
+  { title: '封じられし世の理', vol: 'Vol.4', detail: 'アルハイゼン（エピソード「疑問、そして沈黙」）', characterName: 'アルハイゼン' },
+  { title: '小さな夢の冒険', vol: 'Vol.1', detail: 'クレー（エピソード「太陽が逃げた夜」）', characterName: 'クレー' },
+  { title: '幻光のトリック', vol: 'Vol.4', detail: 'リネ（実戦紹介「ハットの影で」）', characterName: 'リネ' },
+  { title: '度厄童子', vol: 'Vol.1', detail: '七七', characterName: '七七' },
+  { title: '忠魂義胆', vol: 'Vol.2', detail: 'トーマ（実戦紹介「烈炎の守護」）', characterName: 'トーマ' },
+  { title: '快意なる新章', vol: 'Vol.3', detail: '雲菫（実戦紹介「真意を綴りし虹章」）', characterName: '雲菫' },
+  { title: '悽愴たる夢', vol: 'Vol.2', detail: '雷電将軍（エピソード「悪夢」）', characterName: '雷電将軍' },
+  { title: '慈雨の麗姿', vol: 'Vol.3', detail: '夜蘭（実戦紹介「暗雨幽客行」）', characterName: '夜蘭' },
+  { title: '捷疾の業', vol: 'Vol.2', detail: '魈（実戦紹介「劫を経りて、悪祟を祓う」）', characterName: '魈' },
+  { title: '散らし絹織り', vol: 'Vol.4', detail: 'コスチュームPV「素晴らしき一幕」', characterName: '' },
+  { title: '新世界のハンター', vol: 'Vol.2', detail: 'アーロイ（実戦紹介「奇妙な狩り」）', characterName: 'アーロイ' },
+  { title: '旅への誘い', vol: 'Vol.4', detail: 'フリーナ（エピソード「世界はみな舞台」）', characterName: 'フリーナ' },
+  { title: '旋藍の舞', vol: 'Vol.4', detail: 'ファルザン（実戦紹介「機巧通暁」）', characterName: 'ファルザン' },
+  { title: '星天の予知', vol: 'Vol.1', detail: 'モナ', characterName: 'モナ' },
+  { title: '星間遊行', vol: 'Vol.5', detail: 'シトラリ（実戦紹介「星の眼差し」）', characterName: 'シトラリ' },
+  { title: '晴雲と雪の袂', vol: 'Vol.5', detail: 'コスチュームPV「月明かりの霓裳」', characterName: '' },
+  { title: '暖かな雲と猫の痕跡', vol: 'Vol.4', detail: '綺良々（実戦紹介「万戸へ至る岐尾」）', characterName: '綺良々' },
+  { title: '暗闇に現れし影', vol: 'Vol.2', detail: 'ロサリア（実戦紹介「残業はしない主義」）', characterName: 'ロサリア' },
+  { title: '有効な解決策', vol: 'Vol.5', detail: 'キィニチ（実戦紹介「熾烈な狩り」）', characterName: 'キィニチ' },
+  { title: '有智高才', vol: 'Vol.2', detail: '珊瑚宮心海（エピソード「蒼海の一意」）', characterName: '珊瑚宮心海' },
+  { title: '未だ響かぬ奉献唱', vol: 'Vol.5', detail: 'アルレッキーノ（実戦紹介「子守唄」）', characterName: 'アルレッキーノ' },
+  { title: '毎度ありですわ！', vol: 'Vol.3', detail: 'ドリー（実戦紹介「毎度ありですわ！」）', characterName: 'ドリー' },
+  { title: '氷封のエムブレム', vol: 'Vol.2', detail: 'エウルア（エピソード「夜深き酒場での出会い」）', characterName: 'エウルア' },
+  { title: '永夜の序曲', vol: 'Vol.1', detail: 'フィッシュル（エピソード「幽夜の光」）', characterName: 'フィッシュル' },
+  { title: '法獣の歩み', vol: 'Vol.2', detail: '煙緋（実戦紹介「百法通暁」）', characterName: '煙緋' },
+  { title: '波沫の舞', vol: 'Vol.2', detail: 'エウルア（実戦紹介「輝く燭光」）', characterName: 'エウルア' },
+  { title: '流るる雲と華池を眺めて', vol: 'Vol.5', detail: '閑雲（エピソード「玄巧霊心」）', characterName: '閑雲' },
+  { title: '流水盈盈', vol: 'Vol.3', detail: '神里綾人（実戦紹介「深き林に廻る流水」）', characterName: '神里綾人' },
+  { title: '浮世閑歩', vol: 'Vol.1', detail: '鍾離（エピソード「見物人」）', characterName: '鍾離' },
+  { title: '深き夢の祝福', vol: 'Vol.3', detail: 'ナヒーダ（誕生日動画「誕生日おめでとう」）', characterName: 'ナヒーダ' },
+  { title: '深海の格律', vol: 'Vol.4', detail: 'リオセスリ（エピソード「必要な手順」）', characterName: 'リオセスリ' },
+  { title: '清唳の響き', vol: 'Vol.3', detail: '申鶴（実戦紹介「野に響く鶴の音」）', characterName: '申鶴' },
+  { title: '満開の焔硝', vol: 'Vol.2', detail: '宵宮（実戦紹介「真夏の飛焔」）', characterName: '宵宮' },
+  { title: '潮音流奏の日', vol: 'Vol.4', detail: 'ヌヴィレット（エピソード「水面下の瞳」）', characterName: 'ヌヴィレット' },
+  { title: '灼熱の陽光', vol: 'Vol.4', detail: 'ディシア（実戦紹介「灼爍たる炎獅」）', characterName: 'ディシア' },
+  { title: '炎霧', vol: 'Vol.5', detail: 'マーヴィカ（エピソード「懐かしい日々」）', characterName: 'マーヴィカ' },
+  { title: '烈火調理', vol: 'Vol.1', detail: '香菱', characterName: '香菱' },
+  { title: '無余灰断', vol: 'Vol.4', detail: '放浪者（エピソード「灰燼」）', characterName: '放浪者' },
+  { title: '犬将計略', vol: 'Vol.3', detail: 'ゴロー（実戦紹介「立ち耳の常勝将軍」）', characterName: 'ゴロー' },
+  { title: '狙いをさだめて', vol: 'Vol.5', detail: 'シュヴルーズ（実戦紹介「百発百中」）', characterName: 'シュヴルーズ' },
+  { title: '玉花映芯', vol: 'Vol.4', detail: 'ヨォーヨ（実戦紹介「仙桂清澄」）', characterName: 'ヨォーヨ' },
+  { title: '理が集いし処', vol: 'Vol.2', detail: '胡桃（実戦紹介「生者、近寄るなかれ」）', characterName: '胡桃' },
+  { title: '生と死の送迎者', vol: 'Vol.2', detail: '胡桃（エピソード「驚いた？」）', characterName: '胡桃' },
+  { title: '疎にして失わず', vol: 'Vol.3', detail: '夜蘭（エピソード「天網恢々」）', characterName: '夜蘭' },
+  { title: '疾雷快雨', vol: 'Vol.1', detail: '刻晴', characterName: '刻晴' },
+  { title: '疾霆才捷', vol: 'Vol.3', detail: '久岐忍（実戦紹介「百業の通才」）', characterName: '久岐忍' },
+  { title: '疾風追跡', vol: 'Vol.3', detail: '鹿野院平蔵（実戦紹介「暴風捜査線」）', characterName: '鹿野院平蔵' },
+  { title: '白き羽根を隠して', vol: 'Vol.3', detail: '申鶴（エピソード「孤辰新夢」）', characterName: '申鶴' },
+  { title: '百羽つづりの袖', vol: 'Vol.5', detail: '千織（エピソード「緋織一心」）', characterName: '千織' },
+  { title: '真実を求めて', vol: 'Vol.4', detail: 'シャルロット（実戦紹介「特ダネよ！」）', characterName: 'シャルロット' },
+  { title: '真紅の騎士、出発！', vol: 'Vol.1', detail: 'クレー（実戦紹介「たったた！」）', characterName: 'クレー' },
+  { title: '睡竜の目覚め', vol: 'Vol.2', detail: '珊瑚宮心海（実戦紹介「月に触れる千の波」）', characterName: '珊瑚宮心海' },
+  { title: '瞬きの永遠', vol: 'Vol.2', detail: '宵宮（エピソード「鳴神島の夏の象徴」）', characterName: '宵宮' },
+  { title: '砂王の巡行', vol: 'Vol.5', detail: 'セトス（実戦紹介「寂砂の黙示」）', characterName: 'セトス' },
+  { title: '神通変化', vol: 'Vol.3', detail: '八重神子（エピソード「狐の愛する物」）', characterName: '八重神子' },
+  { title: '福もたらす春光', vol: 'Vol.5', detail: '嘉明（実戦紹介「吉兆の彩り浴びて」）', characterName: '嘉明' },
+  { title: '秘めたる思い', vol: 'Vol.3', detail: '神里綾人（エピソード「夜を照らせし灯火」）', characterName: '神里綾人' },
+  { title: '移り気な葉っぱたち', vol: 'Vol.3', detail: 'コレイ（実戦紹介「林藪の新芽」）', characterName: 'コレイ' },
+  { title: '竜狩りの旅', vol: 'Vol.5', detail: 'キィニチ（エピソード「仕事」）', characterName: 'キィニチ' },
+  { title: '約束のこちら側', vol: 'Vol.5', detail: 'チャスカ（エピソード「愛と平和」）', characterName: 'チャスカ' },
+  { title: '純白での瞑想', vol: 'Vol.1', detail: 'アルベド（エピソード「純白での瞑想」）', characterName: 'アルベド' },
+  { title: '紙に咲く梅', vol: 'Vol.5', detail: '関連PV「雪に覗く晴れ」', characterName: '' },
+  { title: '緘秘の戒律', vol: 'Vol.3', detail: 'セノ（実戦紹介「諸罪へと渡す引導」）', characterName: 'セノ' },
+  { title: '腕の見せ所', vol: 'Vol.3', detail: '荒瀧一斗（実戦紹介「堂々参上！」）', characterName: '荒瀧一斗' },
+  { title: '荒波に漂う紅葉', vol: 'Vol.2', detail: '楓原万葉（エピソード「月下に風立つ」）', characterName: '楓原万葉' },
+  { title: '薔薇色の風と共に', vol: 'Vol.5', detail: 'ナヴィア（実戦紹介「スペシャルゲスト」）', characterName: 'ナヴィア' },
+  { title: '虚と実の秘言', vol: 'Vol.4', detail: 'リネ（エピソード「掌中の天穹」）', characterName: 'リネ' },
+  { title: '虹色サマーデイ', vol: 'Vol.2', detail: 'コスチュームPV「海辺の歌」', characterName: '' },
+  { title: '詩人の仕事', vol: 'Vol.1', detail: 'ウェンティ（実戦紹介「詩人の仕事」）', characterName: 'ウェンティ' },
+  { title: '調停の詩', vol: 'Vol.5', detail: 'チャスカ（実戦紹介「調停の矢羽」）', characterName: 'チャスカ' },
+  { title: '赤砂の賜玉', vol: 'Vol.3', detail: 'キャンディス（実戦紹介「守りを誓った盾」）', characterName: 'キャンディス' },
+  { title: '軽やかに風を追う影', vol: 'Vol.4', detail: 'リネット（実戦紹介「箱の猫を覗いて」）', characterName: 'リネット' },
+  { title: '轟雷の意志', vol: 'Vol.2', detail: '九条裟羅（実戦紹介「雷閃の志」）', characterName: '九条裟羅' },
+  { title: '迸る烈焔', vol: 'Vol.1', detail: '辛炎（実戦紹介「最っ高にロックなチョイス」）', characterName: '辛炎' },
+  { title: '遅すぎた哀傷歌', vol: 'Vol.5', detail: 'アルレッキーノ（エピソード「安らかに眠れ」）', characterName: 'アルレッキーノ' },
+  { title: '遥夜のラグジュアリー', vol: 'Vol.3', detail: 'コスチュームPV「夜の帳はシルエットを映し出す」', characterName: '' },
+  { title: '鋳る、古き名', vol: 'Vol.5', detail: 'シロネン（実戦紹介「名鋳りの責任」）', characterName: 'シロネン' },
+  { title: '錦の如き紅を裁ちて', vol: 'Vol.5', detail: '千織（実戦紹介「千縫に綺意を込めて」）', characterName: '千織' },
+  { title: '雪国より訪れし者', vol: 'Vol.1', detail: 'タルタリヤ（実戦紹介「禁忌滅却」）', characterName: 'タルタリヤ' },
+  { title: '霜晴の風', vol: 'Vol.4', detail: 'ミカ（実戦紹介「羽根ペンの導き」）', characterName: 'ミカ' },
+  { title: '霜烈の競争', vol: 'Vol.4', detail: 'リオセスリ（実戦紹介「即興演出」）', characterName: 'リオセスリ' },
+  { title: '霞裳飄々', vol: 'Vol.3', detail: 'コスチュームPV「彩を纏い、なびく御衣」', characterName: '' },
+  { title: '顛沛流浪', vol: 'Vol.2', detail: '楓原万葉（実戦紹介「風流韻事」）', characterName: '楓原万葉' },
+  { title: '風に吹かれる野草', vol: 'Vol.4', detail: '白朮（実戦紹介「良方求め難し」）', characterName: '白朮' },
+  { title: '風儀の舞', vol: 'Vol.2', detail: '神里綾華（実戦紹介「寒椿吹雪」）', characterName: '神里綾華' },
+  { title: '麟躍幽岩', vol: 'Vol.1', detail: '甘雨（エピソード「夢中の麗しき光」）', characterName: '甘雨' },
+];
+
+function cleanBgmTitle(raw) {
+  return String(raw || '')
+    .replace(/\.(mp3|ogg|wav|m4a|flac|webm)$/i, '')
+    .replace(/\s*\[[^\]]*\]?/g, '')
+    .replace(/-360p$/i, '')
+    .trim();
+}
+
+function findBgmMetaByFileName(fileName) {
+  const cleaned = cleanBgmTitle(fileName).toLowerCase();
+  if (!cleaned) return null;
+  return BGM_TRACK_META.find(m => cleanBgmTitle(m.title).toLowerCase() === cleaned) || null;
+}
 
 // ---------------------------------------------------------------------------
 // 初期化
@@ -168,59 +308,50 @@ async function loadNamecardList() {
   }
 }
 
-function parseBgmFileInfo(fileName) {
-  const stripped = String(fileName || '').replace(/\.(mp3|ogg|wav|m4a|flac|webm)$/i, '').trim();
-  if (!stripped) return null;
-  const parts = stripped.split(/\s*[-–—_]\s*/).filter(Boolean);
-  const answer = parts[0] || stripped;
-  const title = parts.length > 1 ? parts.slice(1).join(' - ') : stripped;
-  return {
-    title,
-    answer,
-  };
-}
-
 async function loadBgmList() {
   const result = await fetchRepoDirWithCache(BGM_REPO_DIR, LS_BGM_KEY);
   if (Array.isArray(result)) {
-    bgmList = result;
+    bgmList = result.filter(item => item && item.answer && !/\[[^\]]*\]?/.test(item.answer));
     return;
   }
 
   const { files, cachedItems } = result;
   const chars = (typeof CHARACTERS !== 'undefined' && Array.isArray(CHARACTERS)) ? CHARACTERS : [];
-  const charNames = chars.map(c => c && c.name).filter(Boolean);
+  const allCharNames = chars.map(c => c && c.name).filter(Boolean);
 
   if (Array.isArray(files)) {
-    const rawEntries = [];
+    const entries = [];
     files.forEach(f => {
       if (!f || f.type === 'dir' || !f.name) return;
       if (!/\.(mp3|ogg|wav|m4a|flac|webm)$/i.test(f.name)) return;
-      const parsed = parseBgmFileInfo(f.name);
-      if (!parsed) return;
-      rawEntries.push({
+
+      const meta = findBgmMetaByFileName(f.name);
+      const charName = meta ? meta.characterName : '';
+      if (!charName) return;
+
+      entries.push({
         id: `bgm_file_${f.name}`,
-        title: parsed.title,
-        answer: parsed.answer,
+        type: 'bgm_character',
+        genre: 'BGM',
+        title: meta.title,
+        vol: meta.vol,
+        detail: meta.detail,
+        characterName: charName,
+        answer: charName,
         fileName: f.name,
         audioUrl: `../${BGM_REPO_DIR}/${encodeURIComponent(f.name)}`,
       });
     });
 
-    const candidateAnswers = [...new Set([
-      ...rawEntries.map(x => x.answer),
-      ...charNames,
-    ])];
+    const bgmCharPool = [...new Set(entries.map(x => x.answer).filter(Boolean))];
+    const dummyPool = bgmCharPool.length >= 4 ? bgmCharPool : allCharNames;
 
-    const list = rawEntries.map(item => {
-      const fallbackDummies = shuffleArray(candidateAnswers.filter(n => n !== item.answer)).slice(0, 3);
-      return {
-        ...item,
-        question: 'このBGMのキャラクター・テーマ（解答）はどれ？',
-        dummyChoices: fallbackDummies,
-        explanation: `ファイル「${item.fileName}」の正解は「${item.answer}」です。`,
-      };
-    });
+    const list = entries.map(item => ({
+      ...item,
+      question: 'このBGMが使われたキャラクターは誰？',
+      dummyChoices: shuffleArray(dummyPool.filter(n => n !== item.answer)).slice(0, 3),
+      explanation: `曲名「${item.title}」（${item.vol} / ${item.detail}）`,
+    }));
 
     if (list.length > 0) {
       bgmList = list;
@@ -233,7 +364,7 @@ async function loadBgmList() {
   }
 
   if (cachedItems.length > 0) {
-    bgmList = cachedItems;
+    bgmList = cachedItems.filter(item => item && item.answer && !/\[[^\]]*\]?/.test(item.answer));
   }
 }
 
@@ -309,8 +440,8 @@ function getExpandedVarietyQuestions() {
 }
 
 function getBgmSourcePool() {
-  const jsonBgm = getExpandedVarietyQuestions().filter(v => Boolean(v && v.audioUrl));
-  const combined = [...bgmList, ...jsonBgm];
+  const fromJson = getExpandedVarietyQuestions().filter(v => Boolean(v && v.audioUrl));
+  const combined = [...bgmList, ...fromJson];
   const seen = new Set();
   return combined.filter(item => {
     const key = item.audioUrl || item.id;
@@ -386,30 +517,59 @@ function buildVarietyQuestionObject(v, kindOverride = null) {
   }
 
   // ③ 通常のバラエティ・BGM問題
-  let dummies = (v.dummyChoices || []).filter(Boolean).slice(0, 3);
-  if (targetKind === 'bgm' && dummies.length < 3) {
-    const pool = getBgmSourcePool().map(x => x.answer).filter(a => a && a !== v.answer);
+  const isBgmChar = v.type === 'bgm_character' || targetKind === 'bgm';
+  const matchedMeta = isBgmChar ? findBgmMetaByFileName(v.fileName || v.title || '') : null;
+  const resolvedTitle = cleanBgmTitle(matchedMeta?.title || v.title || v.fileName || '');
+  const resolvedVol = v.vol || matchedMeta?.vol || '';
+  const resolvedDetail = v.detail || matchedMeta?.detail || '';
+  const resolvedAnswer = isBgmChar
+    ? cleanBgmTitle(matchedMeta?.characterName || v.characterName || v.answer || '')
+    : (v.answer || '');
+
+  let dummies = (v.dummyChoices || [])
+    .filter(Boolean)
+    .map(d => cleanBgmTitle(d))
+    .filter(d => d && d !== resolvedAnswer)
+    .slice(0, 3);
+
+  if (isBgmChar && dummies.length < 3) {
+    const pool = getBgmSourcePool()
+      .map(x => cleanBgmTitle(x.characterName || x.answer || ''))
+      .filter(a => a && a !== resolvedAnswer);
     for (const cand of shuffleArray(pool)) {
       if (!dummies.includes(cand)) dummies.push(cand);
       if (dummies.length >= 3) break;
     }
   }
 
-  const isChoiceText = Boolean(
+  const resolvedQuestion = isBgmChar
+    ? (v.question || 'このBGMが使われたキャラクターは誰？')
+    : v.question;
+
+  const rawExp = v.explanation || (isBgmChar
+    ? '曲名「{title}」（{vol} / {detail}）'
+    : `正解は「${resolvedAnswer}」です。`);
+
+  const formattedExp = rawExp
+    .replace(/\{title\}/g, resolvedTitle)
+    .replace(/\{vol\}/g, resolvedVol)
+    .replace(/\{detail\}/g, resolvedDetail);
+
+  const isChoiceText = isBgmChar ? true : Boolean(
     v.showChoicesBeforeBuzz ||
     v.forceChoice ||
     dummies.length === 1 ||
-    /(^次のうち|次の.*うち|間違っているのは|正しいのは)/.test(v.question)
+    /(^次のうち|次の.*うち|間違っているのは|正しいのは)/.test(resolvedQuestion)
   );
 
   return {
     kind: targetKind,
-    question: v.question,
-    answer: v.answer,
+    question: resolvedQuestion,
+    answer: resolvedAnswer,
     forceChoice: isChoiceText,
     showChoicesBeforeBuzz: Boolean(v.showChoicesBeforeBuzz),
-    acceptAnswers: v.acceptAnswers || getCharAcceptAnswers(v.answer),
-    choices: shuffleArray([v.answer, ...dummies]),
+    acceptAnswers: v.acceptAnswers || getCharAcceptAnswers(resolvedAnswer),
+    choices: shuffleArray([resolvedAnswer, ...dummies]),
     choiceDetails: [],
     varietyAnswerPool: uniqueVarietyAnswerPool,
     hintIcons: [],
@@ -419,7 +579,7 @@ function buildVarietyQuestionObject(v, kindOverride = null) {
       videoUrl: v.videoUrl || '',
       isSilhouette: false,
     } : null,
-    explanation: v.explanation || `正解は「${v.answer}」です。`,
+    explanation: formattedExp,
   };
 }
 
