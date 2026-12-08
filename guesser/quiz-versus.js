@@ -9,6 +9,7 @@
   const LS_STREAMER_KEY = 'genshin-quiz-versus-streamer';
   const LS_NAME_KEY = 'genshin-quiz-versus-name';
   const LS_SESSION_PREFIX = 'genshin-quiz-versus-session-';
+  const DEFAULT_AUDIO_VOLUME = 0.25;
 
   let currentSnap = null;
   let typewriterRaf = null;
@@ -1303,6 +1304,7 @@
 
         const audio = document.createElement('audio');
         audio.src = media.audioUrl;
+        audio.volume = DEFAULT_AUDIO_VOLUME;
         audio.controls = true;
         audio.className = 'quiz-media-audio';
         audio.id = 'qvMediaAudio';
@@ -1347,6 +1349,7 @@
     const audioEl = document.getElementById('qvMediaAudio');
     const bgmBadge = document.getElementById('qvBgmBadge');
     if (audioEl) {
+      audioEl.volume = DEFAULT_AUDIO_VOLUME;
       const isBgmRound = Boolean(snap.isBgmRound || media.audioUrl);
 
       if (snap.phase === 'buzzing') {
