@@ -79,6 +79,14 @@
     return String(url || '').includes('Characters_Namecard');
   }
 
+  function sanitizeLabelText(raw) {
+    return String(raw || '')
+      .replace(/\.(mp3|ogg|wav|m4a|flac|webm)$/i, '')
+      .replace(/\s*\[[^\]]*\]?/g, '')
+      .replace(/-360p$/i, '')
+      .trim();
+  }
+
   document.addEventListener('DOMContentLoaded', () => {
     initQuizVersus();
   });
@@ -377,9 +385,11 @@
   function getBgmList() {
     if (typeof window.getQuizBgmQuestions === 'function') {
       const list = window.getQuizBgmQuestions();
-      if (Array.isArray(list) && list.length > 0) return list;
+      if (Array.isArray(list) && list.length > 0) {
+        return list.filter(item => item && item.answer && !/\[[^\]]*\]?/.test(item.answer));
+      }
     }
-    return getVarietyList().filter(v => Boolean(v && v.audioUrl));
+    return getVarietyList().filter(v => Boolean(v && v.audioUrl && v.answer && !/\[[^\]]*\]?/.test(v.answer)));
   }
 
   function shuffle(arr) {
@@ -394,14 +404,17 @@
   function buildVarietyRoomQuestion(v, kindName, prefix) {
     if (typeof window.buildGenshinVarietyQuestion === 'function') {
       const built = window.buildGenshinVarietyQuestion(v, kindName);
+      const cleanedChoices = Array.isArray(built.choices)
+        ? built.choices.map(c => sanitizeLabelText(c)).filter(Boolean)
+        : [];
       return {
         uniqueKey: `${prefix}:${v.id || v.question}`,
         kind: built.kind,
         question: built.question,
-        answer: built.answer,
+        answer: sanitizeLabelText(built.answer),
         showChoicesBeforeBuzz: Boolean(built.showChoicesBeforeBuzz),
         acceptAnswers: built.acceptAnswers || [],
-        choices: built.choices,
+        choices: cleanedChoices,
         choiceDetails: built.choiceDetails || [],
         hintIcons: built.hintIcons || [],
         media: built.media ? {
@@ -413,15 +426,20 @@
       };
     }
 
-    const dummies = (v.dummyChoices || []).filter(Boolean).slice(0, 3);
+    const dummies = (v.dummyChoices || [])
+      .filter(Boolean)
+      .map(d => sanitizeLabelText(d))
+      .filter(Boolean)
+      .slice(0, 3);
+    const ans = sanitizeLabelText(v.answer);
     return {
       uniqueKey: `${prefix}:${v.id || v.question}`,
       kind: kindName,
       question: v.question,
-      answer: v.answer,
+      answer: ans,
       showChoicesBeforeBuzz: Boolean(v.showChoicesBeforeBuzz),
       acceptAnswers: v.acceptAnswers || [],
-      choices: shuffle([v.answer, ...dummies]),
+      choices: shuffle([ans, ...dummies]),
       choiceDetails: [],
       hintIcons: [],
       media: (v.imageUrl || v.audioUrl || v.videoUrl) ? {
@@ -429,7 +447,7 @@
         audioUrl: v.audioUrl || '',
         videoUrl: v.videoUrl || '',
       } : null,
-      explanation: v.explanation || `正解は「${v.answer}」です。`,
+      explanation: v.explanation || `正解は「${ans}」です。`,
     };
   }
 
@@ -1036,20 +1054,21 @@
       );
 
       if (showPreChoices) {
-        const myWrong = new Set(snap.myTeamWrongChoices || []);
+        const myWrong = new Set((snap.myTeamWrongChoices || []).map(x => sanitizeLabelText(x)));
         textChoicesEl.innerHTML = '';
         textChoicesEl.classList.toggle('is-namecard-preview-grid', hasPreChoiceImages);
 
         if (hasPreChoiceImages) {
           snap.question.choiceDetails.forEach(c => {
-            const isWrong = snap.phase !== 'round_result' && myWrong.has(c.label);
+            const cleanLbl = sanitizeLabelText(c.label);
+            const isWrong = snap.phase !== 'round_result' && myWrong.has(cleanLbl);
             const div = document.createElement('div');
             div.className = `quiz-text-choice-item is-namecard-preview-item${isWrong ? ' is-team-wrong' : ''}`;
             const num = document.createElement('strong');
-            num.textContent = `${c.label}.`;
+            num.textContent = `${cleanLbl}.`;
             const img = document.createElement('img');
             img.src = c.iconUrl;
-            img.alt = `選択肢 ${c.label}`;
+            img.alt = `選択肢 ${cleanLbl}`;
             img.className = 'quiz-text-choice-img';
             img.onerror = () => img.remove();
             div.append(num, img);
@@ -1063,11 +1082,12 @@
           });
         } else {
           snap.question.choices.forEach((choice, idx) => {
-            const isWrong = myWrong.has(choice);
+            const cleanChoice = sanitizeLabelText(choice);
+            const isWrong = myWrong.has(cleanChoice);
             const div = document.createElement('div');
             div.className = `quiz-text-choice-item${isWrong ? ' is-team-wrong' : ''}`;
             const sp = document.createElement('span');
-            sp.textContent = `${idx + 1}. ${choice}`;
+            sp.textContent = `${idx + 1}. ${cleanChoice}`;
             div.appendChild(sp);
             if (isWrong) {
               const b = document.createElement('span');
@@ -1192,7 +1212,7 @@
 
       const missHtml = (snap.spectatorMissLog && snap.spectatorMissLog.length > 0)
         ? `<div style="margin-top:.4rem; font-size:.82rem; opacity:.9;">${snap.spectatorMissLog.map(m =>
-          `<div>❌ ${escapeHtml(m.playerName)}（${escapeHtml(m.teamName)}）: ${m.choice ? escapeHtml(m.choice) : '時間切れ'}</div>`
+          `<div>❌ ${escapeHtml(m.playerName)}（${escapeHtml(m.teamName)}）: ${m.choice ? escapeHtml(sanitizeLabelText(m.choice)) : '時間切れ'}</div>`
         ).join('')}</div>`
         : '';
 
@@ -1208,7 +1228,7 @@
       }
 
       resultBox.innerHTML = `<strong>${escapeHtml(head)}</strong><br>
-        正解：<b>${escapeHtml(rr.answer)}</b><br>
+        正解：<b>${escapeHtml(sanitizeLabelText(rr.answer))}</b><br>
         ${escapeHtml(rr.explanation)}${timeStr ? `<br><span>${escapeHtml(timeStr)}</span>` : ''}
         ${missHtml}
         ${countdownHtml}`;
@@ -1231,7 +1251,7 @@
     if (!act || (act.type !== 'player_wrong' && act.type !== 'answer_timeout')) return '';
     const myTeam = snap.self?.teamIndex ?? -1;
     if (act.teamIndex === myTeam && (snap.myTeamWrongChoices || []).length > 0) {
-      const lastW = snap.myTeamWrongChoices[snap.myTeamWrongChoices.length - 1];
+      const lastW = sanitizeLabelText(snap.myTeamWrongChoices[snap.myTeamWrongChoices.length - 1]);
       return `❌ ${act.playerName} が「${lastW}」を選んで不正解！ `;
     }
     return `❌ ${act.playerName} が不正解！ `;
@@ -1352,7 +1372,6 @@
           if (audioEl.paused) audioEl.play().catch(() => {});
         }
       } else if (snap.phase === 'round_result') {
-        // 解説画面では曲の続きをループなしで流し続ける
         audioEl.loop = false;
         if (bgmBadge) {
           bgmBadge.textContent = '🎶 解説中：BGM再生継続中（ループなし）';
@@ -1361,7 +1380,6 @@
           audioEl.play().catch(() => {});
         }
       } else {
-        // 早押し中（answering_ready / answering_choices）は一時停止
         if (bgmBadge) bgmBadge.textContent = '⏸ BGM一時停止中';
         if (!audioEl.paused) {
           try { audioEl.pause(); } catch (e) { /* noop */ }
@@ -1391,8 +1409,8 @@
     if (!panel || !grid || !logEl) return;
 
     const items = (snap.question?.choiceDetails?.length)
-      ? snap.question.choiceDetails
-      : (snap.question?.choices || []).map(c => ({ label: c, iconUrl: '' }));
+      ? snap.question.choiceDetails.map(c => ({ ...c, label: sanitizeLabelText(c.label) }))
+      : (snap.question?.choices || []).map(c => ({ label: sanitizeLabelText(c), iconUrl: '' }));
 
     const hasNamecard = items.some(c => isNamecardUrl(c.iconUrl));
     grid.classList.toggle('is-namecard-grid', hasNamecard);
@@ -1418,7 +1436,7 @@
 
     const logs = snap.spectatorMissLog || [];
     logEl.innerHTML = logs.map(m =>
-      `<div>❌ ${escapeHtml(m.playerName)}（${escapeHtml(m.teamName)}）が ${m.choice ? `「${escapeHtml(m.choice)}」を選んで` : ''}不正解</div>`
+      `<div>❌ ${escapeHtml(m.playerName)}（${escapeHtml(m.teamName)}）が ${m.choice ? `「${escapeHtml(sanitizeLabelText(m.choice))}」を選んで` : ''}不正解</div>`
     ).join('');
 
     panel.classList.remove('hidden');
@@ -1427,15 +1445,15 @@
   function renderChoiceButtons(snap) {
     const grid = document.getElementById('qvChoicesGrid');
     if (!grid) return;
-    const wrongSet = new Set(snap.myTeamWrongChoices || []);
+    const wrongSet = new Set((snap.myTeamWrongChoices || []).map(x => sanitizeLabelText(x)));
     const tag = `${snap.roundNumber}-${snap.buzzPlayerName}-${Array.from(wrongSet).join(',')}`;
     if (grid.dataset.renderedTag === tag && grid.children.length > 0) return;
     grid.dataset.renderedTag = tag;
     grid.innerHTML = '';
 
     const items = (snap.question?.choiceDetails?.length)
-      ? snap.question.choiceDetails
-      : (snap.question?.choices || []).map(c => ({ label: c, iconUrl: '' }));
+      ? snap.question.choiceDetails.map(c => ({ ...c, label: sanitizeLabelText(c.label) }))
+      : (snap.question?.choices || []).map(c => ({ label: sanitizeLabelText(c), iconUrl: '' }));
 
     const hasNamecard = items.some(c => isNamecardUrl(c.iconUrl));
     grid.classList.toggle('is-namecard-grid', hasNamecard);
@@ -1569,7 +1587,7 @@
         const who = ok ? `⭕ ${h.winnerName}（${h.winnerTeamName}）` : '⏰ 正解者なし';
         const tStr = (ok && h.buzzTimeSec != null) ? ` / ⚡ ${Number(h.buzzTimeSec).toFixed(2)}秒` : '';
         div.innerHTML = `<b>Q${h.roundNumber}. ${tag}</b>${escapeHtml(h.question)}<br>
-          <span>${escapeHtml(who)} / 正解: <b>${escapeHtml(h.answer)}</b>${escapeHtml(tStr)}</span>`;
+          <span>${escapeHtml(who)} / 正解: <b>${escapeHtml(sanitizeLabelText(h.answer))}</b>${escapeHtml(tStr)}</span>`;
         histBox.appendChild(div);
       });
     }
