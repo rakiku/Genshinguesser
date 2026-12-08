@@ -42,6 +42,7 @@
 
   const NO_BUZZ_LIMIT_MS = 20000;
   const ROUND_BUZZ_BUDGET_MS = 30000;
+  const BGM_START_DELAY_MS = 3000;
   const ANSWER_READY_MS = 3000;
   const ANSWER_CHOICE_MS = 7000;
   const ROUND_RESULT_MS = 5000;
@@ -87,6 +88,10 @@
     if (q.kind !== 'variety' && q.kind !== 'bgm') return false;
     const text = String(q.question || '');
     return /(^次のうち|次の.*うち|間違っているのは|正しいのは)/.test(text);
+  }
+
+  function isBgmQuestion(q) {
+    return Boolean(q && (q.kind === 'bgm' || (q.media && q.media.audioUrl)));
   }
 
   class QuizRoomManager {
@@ -151,6 +156,7 @@
         roundBuzzBudgetMs: ROUND_BUZZ_BUDGET_MS,
         roundBuzzElapsedMs: 0,
         buzzSegmentStartedAt: null,
+        bgmDelayEndsAt: null,
         lastBuzzTimeSec: null,
 
         revealBaseCount: 0,
@@ -265,18 +271,21 @@
       const target = room.players[idx];
       if (target.key === host.key) throw new Error('自分自身はキックできません。');
 
-      // 解答中のプレイヤーがキックされた場合はペナルティ無しで早押し受付へ戻す
       if (room.status === 'playing' && room.buzzPlayerKey === target.key) {
         const now = this.now();
+        const isBgm = isBgmQuestion(room.currentQuestion);
+        const waitMs = (room.bgmDelayEndsAt && now < room.bgmDelayEndsAt) ? (room.bgmDelayEndsAt - now) : 0;
         room.buzzPlayerKey = null;
         room.buzzTeamIndex = null;
         room.buzzPhaseId = (room.buzzPhaseId || 1) + 1;
         room.currentPhaseWinnerTimeSec = null;
         room.currentPhaseFirstBuzzAt = null;
         room.phase = 'buzzing';
-        room.buzzSegmentStartedAt = now;
+        room.buzzSegmentStartedAt = waitMs > 0 ? room.bgmDelayEndsAt : now;
         room.revealSegmentStartedAt = now;
-        room.phaseEndsAt = now + Math.min(NO_BUZZ_LIMIT_MS, room.roundBuzzBudgetMs);
+        room.phaseEndsAt = waitMs > 0
+          ? (room.bgmDelayEndsAt + room.roundBuzzBudgetMs)
+          : (now + (isBgm ? room.roundBuzzBudgetMs : Math.min(NO_BUZZ_LIMIT_MS, room.roundBuzzBudgetMs)));
         room.lastTimerSecond = null;
       }
 
@@ -359,7 +368,10 @@
 
         roundBuzzBudgetMs: room.roundBuzzBudgetMs,
         roundBuzzElapsedMs: room.roundBuzzElapsedMs,
-        buzzSegmentElapsedMs: room.phase === 'buzzing' ? Math.max(0, now - (room.buzzSegmentStartedAt || now)) : 0,
+        bgmDelayRemainingMs: room.bgmDelayEndsAt ? Math.max(0, room.bgmDelayEndsAt - now) : 0,
+        buzzSegmentElapsedMs: (room.phase === 'buzzing' && (!room.bgmDelayEndsAt || now >= room.bgmDelayEndsAt))
+          ? Math.max(0, now - (room.buzzSegmentStartedAt || now))
+          : 0,
         lastBuzzTimeSec: room.lastBuzzTimeSec,
 
         revealBaseCount: room.revealBaseCount,
@@ -382,6 +394,9 @@
         isHost: p.key === myPlayerKey,
         connected: p.key === myPlayerKey ? true : p.connected,
       }));
+      const bgmDelayEndsAt = (state.bgmDelayRemainingMs && state.bgmDelayRemainingMs > 0)
+        ? now + state.bgmDelayRemainingMs
+        : null;
 
       const room = {
         code: state.code,
@@ -415,7 +430,8 @@
 
         roundBuzzBudgetMs: state.roundBuzzBudgetMs ?? ROUND_BUZZ_BUDGET_MS,
         roundBuzzElapsedMs: state.roundBuzzElapsedMs ?? 0,
-        buzzSegmentStartedAt: now - (state.buzzSegmentElapsedMs || 0),
+        bgmDelayEndsAt,
+        buzzSegmentStartedAt: bgmDelayEndsAt || (now - (state.buzzSegmentElapsedMs || 0)),
         lastBuzzTimeSec: state.lastBuzzTimeSec ?? null,
 
         revealBaseCount: state.revealBaseCount || 1,
@@ -606,6 +622,7 @@
       room.currentPhaseFirstBuzzAt = null;
       room.buzzPlayerKey = null;
       room.buzzTeamIndex = null;
+      room.bgmDelayEndsAt = null;
       room.phaseEndsAt = null;
       room.lastTimerSecond = null;
       room.roundResult = null;
@@ -634,6 +651,9 @@
         : 9;
 
       const now = this.now();
+      const isBgm = isBgmQuestion(q);
+      const bgmDelayEndsAt = isBgm ? (now + BGM_START_DELAY_MS) : null;
+
       room.roundNumber += 1;
       room.currentQuestion = q;
       room.lockedTeamIndex = null;
@@ -649,7 +669,8 @@
 
       room.roundBuzzBudgetMs = ROUND_BUZZ_BUDGET_MS;
       room.roundBuzzElapsedMs = 0;
-      room.buzzSegmentStartedAt = now;
+      room.bgmDelayEndsAt = bgmDelayEndsAt;
+      room.buzzSegmentStartedAt = isBgm ? bgmDelayEndsAt : now;
       room.lastBuzzTimeSec = null;
 
       room.revealBaseCount = room.rules.displayMode === 'instant' ? text.length : 1;
@@ -657,7 +678,9 @@
       room.revealSegmentStartedAt = now;
 
       room.phase = 'buzzing';
-      room.phaseEndsAt = now + Math.min(NO_BUZZ_LIMIT_MS, room.roundBuzzBudgetMs);
+      room.phaseEndsAt = isBgm
+        ? (bgmDelayEndsAt + ROUND_BUZZ_BUDGET_MS)
+        : (now + Math.min(NO_BUZZ_LIMIT_MS, room.roundBuzzBudgetMs));
       room.lastTimerSecond = null;
       room.updatedAt = now;
       room.lastAction = {
@@ -677,6 +700,11 @@
         return room;
       }
 
+      const now = this.now();
+      if (room.phase === 'buzzing' && room.bgmDelayEndsAt && now < room.bgmDelayEndsAt) {
+        throw new Error('BGMの再生開始をお待ちください。');
+      }
+
       const player = this.requirePlayer(room, playerKey);
       if (player.teamIndex < 0 || player.teamIndex >= room.rules.teamCount) {
         throw new Error('観戦者は早押しに参加できません。');
@@ -694,8 +722,6 @@
       if (clientBuzzPhaseId && Number(clientBuzzPhaseId) !== room.buzzPhaseId) {
         return room;
       }
-
-      const now = this.now();
 
       if (room.phase === 'buzzing') {
         const segElapsedMs = Math.max(0, now - (room.buzzSegmentStartedAt || now));
@@ -904,11 +930,13 @@
       room.buzzPhaseId = (room.buzzPhaseId || 1) + 1;
       room.currentPhaseWinnerTimeSec = null;
       room.currentPhaseFirstBuzzAt = null;
+      room.bgmDelayEndsAt = null;
 
+      const isBgm = isBgmQuestion(room.currentQuestion);
       room.phase = 'buzzing';
       room.buzzSegmentStartedAt = now;
       room.revealSegmentStartedAt = now;
-      room.phaseEndsAt = now + Math.min(NO_BUZZ_LIMIT_MS, room.roundBuzzBudgetMs);
+      room.phaseEndsAt = now + (isBgm ? room.roundBuzzBudgetMs : Math.min(NO_BUZZ_LIMIT_MS, room.roundBuzzBudgetMs));
       room.lastTimerSecond = null;
       room.updatedAt = now;
       room.lastAction = {
@@ -924,6 +952,7 @@
     completeRound(room, info) {
       const now = this.now();
       const q = room.currentQuestion;
+      const isBgm = isBgmQuestion(q);
       const resultRecord = {
         roundNumber: room.roundNumber,
         isSuddenDeath: room.isSuddenDeath,
@@ -944,8 +973,10 @@
       room.roundResult = resultRecord;
       room.buzzPlayerKey = null;
       room.buzzTeamIndex = null;
+      room.bgmDelayEndsAt = null;
       room.phase = 'round_result';
-      room.phaseEndsAt = now + ROUND_RESULT_MS;
+      // BGM問題は曲が終わるかホストが押すまで解説BGMを流し続ける
+      room.phaseEndsAt = isBgm ? null : (now + ROUND_RESULT_MS);
       room.lastTimerSecond = null;
       room.updatedAt = now;
       room.lastAction = {
@@ -955,6 +986,26 @@
         reason: info.reason,
         winnerTeamIndex: resultRecord.winnerTeamIndex,
       };
+    }
+
+    startResultCountdown({ code, playerKey, reason }) {
+      const room = this.requireRoom(code);
+      const player = this.requirePlayer(room, playerKey);
+      if (!player.isHost) throw new Error('次の問題への進行はホストのみ操作できます。');
+      if (room.status !== 'playing' || room.phase !== 'round_result') return room;
+      if (room.phaseEndsAt !== null) return room;
+
+      const now = this.now();
+      room.phaseEndsAt = now + ROUND_RESULT_MS;
+      room.lastTimerSecond = null;
+      room.updatedAt = now;
+      room.lastAction = {
+        id: this.nextEventId(),
+        type: 'bgm_result_countdown_started',
+        at: now,
+        reason: reason || 'host',
+      };
+      return room;
     }
 
     advanceAfterResult({ code }) {
@@ -1003,6 +1054,7 @@
       room.status = 'finished';
       room.phase = 'finished';
       room.winnerTeamIndex = winnerTeamIndex;
+      room.bgmDelayEndsAt = null;
       room.phaseEndsAt = null;
       room.lastTimerSecond = null;
       room.updatedAt = this.now();
@@ -1021,6 +1073,14 @@
       }
 
       const now = this.now();
+
+      // BGMの3秒待機終了を検知して全員に再生開始＆早押し解放を通知
+      if (room.phase === 'buzzing' && room.bgmDelayEndsAt && now >= room.bgmDelayEndsAt) {
+        room.bgmDelayEndsAt = null;
+        room.lastTimerSecond = this.getRemainingSeconds(room);
+        return { changed: true, timerChanged: true, remainingSeconds: room.lastTimerSecond, room };
+      }
+
       const remainingSeconds = this.getRemainingSeconds(room);
       let timerChanged = false;
       if (room.lastTimerSecond !== remainingSeconds) {
@@ -1101,6 +1161,8 @@
       const isAnsweringPhase = room.phase === 'answering_ready' || room.phase === 'answering_choices';
       const isAnsweringSelf = room.phase === 'answering_choices' && room.buzzPlayerKey === viewerPlayerKey;
       const isChoiceQuestion = Boolean(room.currentQuestion && room.currentQuestion.isChoiceQuestion);
+      const isBgm = Boolean(room.currentQuestion && isBgmQuestion(room.currentQuestion));
+      const bgmWaiting = Boolean(room.phase === 'buzzing' && room.bgmDelayEndsAt && now < room.bgmDelayEndsAt);
 
       const hideQuestionNow = Boolean(
         room.rules.hideQuestionOnBuzz && isAnsweringPhase && !isSpectator && !isChoiceQuestion
@@ -1192,6 +1254,10 @@
         buzzRecordsByTeam: JSON.parse(JSON.stringify(room.buzzRecordsByTeam || {})),
         buzzTeamIndex: room.buzzTeamIndex,
         buzzPlayerName: buzzPlayer ? buzzPlayer.name : null,
+        isBgmRound: isBgm,
+        bgmWaiting,
+        bgmWaitingSeconds: bgmWaiting ? Math.max(1, Math.ceil((room.bgmDelayEndsAt - now) / 1000)) : 0,
+        resultWaitingHostOrAudio: Boolean(room.phase === 'round_result' && room.phaseEndsAt === null),
         remainingSeconds: room.status === 'playing' ? this.getRemainingSeconds(room) : null,
         remainingMs: room.phaseEndsAt ? Math.max(0, room.phaseEndsAt - now) : 0,
         roundBuzzBudgetSeconds: Math.ceil(room.roundBuzzBudgetMs / 1000),
@@ -1205,8 +1271,12 @@
     }
 
     getRemainingSeconds(room) {
-      if (!room.phaseEndsAt) return 0;
-      return Math.max(0, Math.ceil((room.phaseEndsAt - this.now()) / 1000));
+      const now = this.now();
+      if (room.phase === 'buzzing' && room.bgmDelayEndsAt && now < room.bgmDelayEndsAt) {
+        return Math.max(1, Math.ceil((room.bgmDelayEndsAt - now) / 1000));
+      }
+      if (!room.phaseEndsAt) return null;
+      return Math.max(0, Math.ceil((room.phaseEndsAt - now) / 1000));
     }
 
     normalizeRules(rules) {
