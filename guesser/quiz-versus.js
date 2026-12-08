@@ -9,7 +9,29 @@
   const LS_STREAMER_KEY = 'genshin-quiz-versus-streamer';
   const LS_NAME_KEY = 'genshin-quiz-versus-name';
   const LS_SESSION_PREFIX = 'genshin-quiz-versus-session-';
-  const DEFAULT_AUDIO_VOLUME = 0.25;
+  const LS_AUDIO_VOLUME_KEY = 'genshin-quiz-audio-volume';
+  const LS_AUDIO_MUTED_KEY = 'genshin-quiz-audio-muted';
+  const DEFAULT_AUDIO_VOLUME = 0.15;
+
+  function getSavedAudioVolume() {
+    try {
+      const raw = localStorage.getItem(LS_AUDIO_VOLUME_KEY);
+      if (raw === null) return DEFAULT_AUDIO_VOLUME;
+      const num = Number(raw);
+      if (!Number.isFinite(num)) return DEFAULT_AUDIO_VOLUME;
+      return Math.min(1, Math.max(0, num));
+    } catch (e) {
+      return DEFAULT_AUDIO_VOLUME;
+    }
+  }
+
+  function getSavedAudioMuted() {
+    try {
+      return localStorage.getItem(LS_AUDIO_MUTED_KEY) === '1';
+    } catch (e) {
+      return false;
+    }
+  }
 
   let currentSnap = null;
   let typewriterRaf = null;
@@ -1304,10 +1326,17 @@
 
         const audio = document.createElement('audio');
         audio.src = media.audioUrl;
-        audio.volume = DEFAULT_AUDIO_VOLUME;
+        audio.volume = getSavedAudioVolume();
+        audio.muted = getSavedAudioMuted();
         audio.controls = true;
         audio.className = 'quiz-media-audio';
         audio.id = 'qvMediaAudio';
+        audio.addEventListener('volumechange', () => {
+          try {
+            localStorage.setItem(LS_AUDIO_VOLUME_KEY, String(audio.volume));
+            localStorage.setItem(LS_AUDIO_MUTED_KEY, audio.muted ? '1' : '0');
+          } catch (e) { /* noop */ }
+        });
         audio.addEventListener('ended', () => {
           if (
             currentSnap &&
@@ -1349,7 +1378,6 @@
     const audioEl = document.getElementById('qvMediaAudio');
     const bgmBadge = document.getElementById('qvBgmBadge');
     if (audioEl) {
-      audioEl.volume = DEFAULT_AUDIO_VOLUME;
       const isBgmRound = Boolean(snap.isBgmRound || media.audioUrl);
 
       if (snap.phase === 'buzzing') {
