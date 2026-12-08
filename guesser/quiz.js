@@ -36,11 +36,34 @@ const BGM_REPO_DIR = 'files/Characters_BGM';
 const LS_VARIETY_KEY = 'genshin-guesser-variety-quiz-v1';
 const LS_NAMECARD_KEY = 'genshin-guesser-namecard-list-v1';
 const LS_BGM_KEY = 'genshin-guesser-bgm-list-v2';
+const LS_AUDIO_VOLUME_KEY = 'genshin-quiz-audio-volume';
+const LS_AUDIO_MUTED_KEY = 'genshin-quiz-audio-muted';
+const DEFAULT_AUDIO_VOLUME = 0.25;
 const ASSET_CACHE_MS = 10 * 60 * 1000;
 const SOLO_BGM_DELAY_MS = 3000;
 const ADMIN_PASS = 'Liliavanrouge0101';
 let adminClicks = 0;
 let adminClickTimer = null;
+
+function getSavedAudioVolume() {
+  try {
+    const raw = localStorage.getItem(LS_AUDIO_VOLUME_KEY);
+    if (raw === null) return DEFAULT_AUDIO_VOLUME;
+    const num = Number(raw);
+    if (!Number.isFinite(num)) return DEFAULT_AUDIO_VOLUME;
+    return Math.min(1, Math.max(0, num));
+  } catch (e) {
+    return DEFAULT_AUDIO_VOLUME;
+  }
+}
+
+function getSavedAudioMuted() {
+  try {
+    return localStorage.getItem(LS_AUDIO_MUTED_KEY) === '1';
+  } catch (e) {
+    return false;
+  }
+}
 
 // 122曲メタデータ（PV曲8曲は characterName: '' にして bgm_character 対象外）
 const BGM_TRACK_META = [
@@ -914,11 +937,19 @@ function renderSoloMedia(media) {
 
     const audio = document.createElement('audio');
     audio.src = media.audioUrl;
+    audio.volume = getSavedAudioVolume();
+    audio.muted = getSavedAudioMuted();
     audio.controls = true;
     audio.loop = isBgmMode;
     audio.autoplay = !isBgmMode;
     audio.className = 'quiz-media-audio';
     audio.id = 'soloMediaAudio';
+    audio.addEventListener('volumechange', () => {
+      try {
+        localStorage.setItem(LS_AUDIO_VOLUME_KEY, String(audio.volume));
+        localStorage.setItem(LS_AUDIO_MUTED_KEY, audio.muted ? '1' : '0');
+      } catch (e) { /* noop */ }
+    });
     box.append(badge, audio);
 
     if (isBgmMode) {
