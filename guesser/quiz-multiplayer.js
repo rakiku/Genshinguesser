@@ -163,25 +163,14 @@
 
   function invokeManagerBgmNext(code, playerKey, payload) {
     const args = { code, playerKey, ...(payload || {}) };
+    if (typeof _manager.startResultCountdown === 'function') {
+      return _manager.startResultCountdown(args);
+    }
     if (typeof _manager.bgmNext === 'function') return _manager.bgmNext(args);
     if (typeof _manager.triggerBgmNext === 'function') return _manager.triggerBgmNext(args);
     if (typeof _manager.advanceBgmNext === 'function') return _manager.advanceBgmNext(args);
     if (typeof _manager.nextBgmQuestion === 'function') return _manager.nextBgmQuestion(args);
-
-    const room = _manager.getRoom ? _manager.getRoom(code) : null;
-    if (room) {
-      room.resultWaitingHostOrAudio = false;
-      if (typeof room.remainingSeconds !== 'number' || room.remainingSeconds > 5) {
-        room.remainingSeconds = 5;
-      }
-      if (typeof _manager.nextRound === 'function') {
-        return _manager.nextRound({ code, playerKey });
-      }
-      if (typeof _manager.advanceRound === 'function') {
-        return _manager.advanceRound({ code, playerKey });
-      }
-    }
-    return room;
+    return _manager.getRoom ? _manager.getRoom(code) : null;
   }
 
   function handleHostIncoming(conn, data) {
