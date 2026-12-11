@@ -10,6 +10,8 @@ let quizRule = 'ten';       // 'ten' | 'endless' | 'challenge'
 
 let varietyQuestions = [];
 let namecardList = [];      // [{ name, fileName, imageUrl }]
+let charSplashList = [];    // [{ name, fileName, imageUrl }]
+let weaponSplashList = [];  // [{ name, fileName, imageUrl, acceptAnswers }]
 let bgmList = [];           // [{ id, type, genre, title, vol, detail, characterName, fileName, audioUrl, question, answer, dummyChoices, explanation }]
 let readingMap = new Map(); // キャラ名/回答 -> [読み仮名...]
 let uniqueVarietyAnswerPool = [];
@@ -32,9 +34,13 @@ const GITHUB_OWNER = 'rakiku';
 const GITHUB_REPO  = 'Genshinguesser';
 const VARIETY_JSON_PATH = 'guesser/variety-quiz.json';
 const NAMECARD_REPO_DIR = 'files/Characters_Namecard';
+const CHAR_SPLASH_REPO_DIR = 'files/Character_gacha splash';
+const WEAPON_SPLASH_REPO_DIR = 'files/weapons__gacha splash';
 const BGM_REPO_DIR = 'files/Characters_BGM';
 const LS_VARIETY_KEY = 'genshin-guesser-variety-quiz-v1';
 const LS_NAMECARD_KEY = 'genshin-guesser-namecard-list-v1';
+const LS_CHAR_SPLASH_KEY = 'genshin-guesser-char-splash-v1';
+const LS_WEAPON_SPLASH_KEY = 'genshin-guesser-weapon-splash-v1';
 const LS_BGM_KEY = 'genshin-guesser-bgm-list-v2';
 const LS_AUDIO_VOLUME_KEY = 'genshin-quiz-audio-volume';
 const LS_AUDIO_MUTED_KEY = 'genshin-quiz-audio-muted';
@@ -213,6 +219,7 @@ document.addEventListener('DOMContentLoaded', async () => {
   await Promise.all([
     loadVarietyQuestions(),
     loadNamecardList(),
+    loadSplashLists(),
     loadBgmList(),
   ]);
   rebuildVarietyHelpers();
@@ -236,7 +243,7 @@ function parseQueryParams() {
 }
 
 // ---------------------------------------------------------------------------
-// バラエティ問題 & 名刺・BGMファイル一覧ロード
+// バラエティ問題 & 名刺・スプラッシュ・BGMファイル一覧ロード
 // ---------------------------------------------------------------------------
 async function loadVarietyQuestions() {
   try {
@@ -331,6 +338,94 @@ async function loadNamecardList() {
   }
 }
 
+function parseCharSplashName(fileName) {
+  return String(fileName || '')
+    .replace(/\.(png|jpe?g|webp)$/i, '')
+    .replace(/ガチャスプ.*$/i, '')
+    .trim();
+}
+
+function parseWeaponSplashName(fileName) {
+  const cleaned = String(fileName || '')
+    .replace(/\.(png|jpe?g|webp)$/i, '')
+    .replace(/\.+$/, '')
+    .trim();
+  const bracketMatch = cleaned.match(/^「(.+?)」$/);
+  return bracketMatch ? bracketMatch[1].trim() : cleaned;
+}
+
+async function loadSplashLists() {
+  const charRes = await fetchRepoDirWithCache(CHAR_SPLASH_REPO_DIR, LS_CHAR_SPLASH_KEY);
+  if (Array.isArray(charRes)) {
+    charSplashList = charRes;
+  } else {
+    const { files, cachedItems } = charRes;
+    if (Array.isArray(files)) {
+      const list = files
+        .filter(f => f && f.type !== 'dir' && /\.(png|jpe?g|webp)$/i.test(f.name))
+        .map(f => {
+          const name = parseCharSplashName(f.name);
+          return name ? {
+            name,
+            fileName: f.name,
+            imageUrl: `../${CHAR_SPLASH_REPO_DIR}/${encodeURIComponent(f.name)}`,
+          } : null;
+        })
+        .filter(Boolean);
+      if (list.length > 0) {
+        charSplashList = list;
+        localStorage.setItem(LS_CHAR_SPLASH_KEY, JSON.stringify({
+          fetchedAt: Date.now(),
+          items: list,
+        }));
+      } else if (cachedItems.length > 0) {
+        charSplashList = cachedItems;
+      }
+    } else if (cachedItems.length > 0) {
+      charSplashList = cachedItems;
+    }
+  }
+
+  const weaponsData = (typeof WEAPONS !== 'undefined' && Array.isArray(WEAPONS)) ? WEAPONS : [];
+  const weaponRes = await fetchRepoDirWithCache(WEAPON_SPLASH_REPO_DIR, LS_WEAPON_SPLASH_KEY);
+  if (Array.isArray(weaponRes)) {
+    weaponSplashList = weaponRes;
+  } else {
+    const { files, cachedItems } = weaponRes;
+    if (Array.isArray(files)) {
+      const list = files
+        .filter(f => f && f.type !== 'dir' && /\.(png|jpe?g|webp)$/i.test(f.name))
+        .map(f => {
+          const rawParsed = parseWeaponSplashName(f.name);
+          if (!rawParsed) return null;
+          const matchedWeapon = weaponsData.find(w =>
+            w && w.name && (w.name === rawParsed || w.name === `「${rawParsed}」`)
+          );
+          const name = matchedWeapon ? matchedWeapon.name : rawParsed;
+          const aliases = [...new Set([rawParsed, name].filter(Boolean))];
+          return {
+            name,
+            fileName: f.name,
+            imageUrl: `../${WEAPON_SPLASH_REPO_DIR}/${encodeURIComponent(f.name)}`,
+            acceptAnswers: aliases,
+          };
+        })
+        .filter(Boolean);
+      if (list.length > 0) {
+        weaponSplashList = list;
+        localStorage.setItem(LS_WEAPON_SPLASH_KEY, JSON.stringify({
+          fetchedAt: Date.now(),
+          items: list,
+        }));
+      } else if (cachedItems.length > 0) {
+        weaponSplashList = cachedItems;
+      }
+    } else if (cachedItems.length > 0) {
+      weaponSplashList = cachedItems;
+    }
+  }
+}
+
 async function loadBgmList() {
   const result = await fetchRepoDirWithCache(BGM_REPO_DIR, LS_BGM_KEY);
   if (Array.isArray(result)) {
@@ -399,7 +494,7 @@ function rebuildVarietyHelpers() {
   readingMap = new Map();
 
   for (const v of varietyQuestions) {
-    if (!v || !v.answer || v.type === 'namecard_who' || v.type === 'namecard_which') continue;
+    if (!v || !v.answer || v.type === 'namecard_who' || v.type === 'namecard_which' || v.type === 'splash_silhouette_who') continue;
     const list = readingMap.get(v.answer) || [];
     if (Array.isArray(v.acceptAnswers)) {
       v.acceptAnswers.forEach(a => {
@@ -442,6 +537,30 @@ function getCharAcceptAnswers(charName) {
   return Array.from(set);
 }
 
+function pickRandomSplashTarget(poolMode = 'both') {
+  const pools = [];
+  if ((poolMode === 'both' || poolMode === 'character') && charSplashList.length > 0) {
+    pools.push({ kind: 'character', items: charSplashList, defaultQ: 'このキャラクターの名前は？' });
+  }
+  if ((poolMode === 'both' || poolMode === 'weapon') && weaponSplashList.length > 0) {
+    pools.push({ kind: 'weapon', items: weaponSplashList, defaultQ: 'この武器の名前は？' });
+  }
+  if (pools.length === 0) return null;
+
+  const chosenPool = pools[Math.floor(Math.random() * pools.length)];
+  const target = chosenPool.items[Math.floor(Math.random() * chosenPool.items.length)];
+  const dummies = shuffleArray(chosenPool.items.filter(x => x.name !== target.name))
+    .slice(0, 3)
+    .map(x => x.name);
+
+  return {
+    splashKind: chosenPool.kind,
+    defaultQ: chosenPool.defaultQ,
+    target,
+    dummies,
+  };
+}
+
 function getExpandedVarietyQuestions() {
   const expanded = [];
   for (const v of varietyQuestions) {
@@ -454,6 +573,11 @@ function getExpandedVarietyQuestions() {
             _namecardTarget: nc,
           });
         }
+      }
+    } else if (v && v.type === 'splash_silhouette_who') {
+      const hasAnySplash = (charSplashList.length > 0) || (weaponSplashList.length > 0);
+      if (hasAnySplash) {
+        expanded.push(v);
       }
     } else if (v) {
       expanded.push(v);
@@ -539,7 +663,43 @@ function buildVarietyQuestionObject(v, kindOverride = null) {
     };
   }
 
-  // ③ 通常のバラエティ・BGM問題
+  // ③ ガチャスプラッシュ（キャラ／武器）シルエット問題
+  if (v && v.type === 'splash_silhouette_who') {
+    const picked = pickRandomSplashTarget(v.poolMode || 'both');
+    if (picked) {
+      const { splashKind, defaultQ, target, dummies } = picked;
+      const qTemplate = splashKind === 'weapon'
+        ? (v.weaponQuestion || defaultQ)
+        : (v.question || defaultQ);
+      const qText = qTemplate.replace(/\{name\}/g, target.name);
+      const expText = (v.explanation || '正解は「{name}」です。').replace(/\{name\}/g, target.name);
+      const acceptList = splashKind === 'character'
+        ? getCharAcceptAnswers(target.name)
+        : (target.acceptAnswers || []);
+
+      return {
+        kind: 'variety',
+        question: qText,
+        answer: target.name,
+        forceChoice: false,
+        showChoicesBeforeBuzz: Boolean(v.showChoicesBeforeBuzz),
+        acceptAnswers: acceptList,
+        choices: shuffleArray([target.name, ...dummies]),
+        choiceDetails: [],
+        varietyAnswerPool: uniqueVarietyAnswerPool,
+        hintIcons: [],
+        media: {
+          imageUrl: target.imageUrl,
+          audioUrl: '',
+          videoUrl: '',
+          isSilhouette: v.silhouette !== false,
+        },
+        explanation: expText,
+      };
+    }
+  }
+
+  // ④ 通常のバラエティ・BGM問題
   const isBgmChar = v.type === 'bgm_character' || targetKind === 'bgm';
   const matchedMeta = isBgmChar ? findBgmMetaByFileName(v.fileName || v.title || '') : null;
   const resolvedTitle = cleanBgmTitle(matchedMeta?.title || v.title || v.fileName || '');
@@ -600,7 +760,7 @@ function buildVarietyQuestionObject(v, kindOverride = null) {
       imageUrl: v.imageUrl || '',
       audioUrl: v.audioUrl || '',
       videoUrl: v.videoUrl || '',
-      isSilhouette: false,
+      isSilhouette: Boolean(v.isSilhouette),
     } : null,
     explanation: formattedExp,
   };
@@ -923,7 +1083,9 @@ function renderSoloMedia(media) {
     const img = document.createElement('img');
     img.src = media.imageUrl;
     img.alt = '問題画像';
-    img.className = `quiz-media-img${isNamecardUrl(media.imageUrl) ? ' is-namecard-img' : ''}`;
+    const ncClass = isNamecardUrl(media.imageUrl) ? ' is-namecard-img' : '';
+    const silClass = media.isSilhouette ? ' is-silhouette' : '';
+    img.className = `quiz-media-img${ncClass}${silClass}`;
     img.id = 'soloMediaImg';
     img.onerror = () => img.remove();
     box.appendChild(img);
@@ -1246,6 +1408,12 @@ function submitAnswer(value, clickedBtn = null) {
   answeredCurrent = true;
   closeQuizSuggest();
   clearSoloBgmDelayTimer();
+
+  const soloImg = document.getElementById('soloMediaImg');
+  if (soloImg && soloImg.classList.contains('is-silhouette')) {
+    soloImg.classList.remove('is-silhouette');
+    soloImg.classList.add('is-revealed');
+  }
 
   const audio = document.getElementById('soloMediaAudio');
   if (audio) {
