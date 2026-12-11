@@ -1423,12 +1423,15 @@
           imgEl.classList.add('is-revealed');
         }
       } else {
-        if (window.applyQuizSilhouette) window.applyQuizSilhouette(imgEl);
-        else {
-          imgEl.classList.add('is-silhouette', 'is-sil-fallback');
-          imgEl.classList.remove('is-revealed');
+          if (window.applyQuizSilhouette) window.applyQuizSilhouette(imgEl);
+          else {
+            imgEl.classList.add('is-silhouette', 'is-sil-fallback');
+            imgEl.classList.remove('is-revealed');
+          }
         }
-      }
+    }
+
+    const audioEl = document.getElementById('qvMediaAudio');
 
     const audioEl = document.getElementById('qvMediaAudio');
     const bgmBadge = document.getElementById('qvBgmBadge');
