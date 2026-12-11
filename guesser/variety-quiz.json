@@ -5525,5 +5525,9 @@
   {"id": "v5524", "type": "namecard_who", "genre": "名刺", "question": "この画像の名刺は誰の？", "explanation": "この名刺は「{name}」の名刺です。"},
   {"id": "v5525", "type": "namecard_which", "genre": "名刺", "question": "「{name}」の名刺はどれ？", "showChoicesBeforeBuzz": true, "forceChoice": true, "explanation": "「{name}」の名刺は {answer} 番です。"},
   {"id": "v5526", "type": "bgm_character", "genre": "BGM", "question": "このBGMが使われたキャラクターは誰？", "bgmOnly": true, "explanation": "曲名「{title}」（{vol} / {detail}）"},
-  {"id": "v5527", "type": "splash_silhouette_who","genre": "シルエット","poolMode": "both","question": "このキャラクターの名前は？","weaponQuestion": "この武器の名前は？","silhouette": true,"explanation": "「{name}」でした！" }
+  {"id": "v5527", "type": "splash_silhouette_who","genre": "シルエット","poolMode": "both","question": "このキャラクターの名前は？","weaponQuestion": "この武器の名前は？","silhouette": true,"explanation": "「{name}」でした！" },
+  {"id": "v5528", "type": "splash_who", "genre": "キャラクター画像", "poolMode": "character", "question": "このキャラクターは誰？", "silhouette": false, "explanation": "正解はキャラクター「{name}」でした！"},
+  {"id": "v5529", "type": "splash_who", "genre": "武器画像", "poolMode": "weapon", "question": "この武器は何？", "silhouette": false, "explanation": "正解は武器「{name}」でした！"},
+  {"id": "v5530", "type": "splash_silhouette_who", "genre": "シルエット", "poolMode": "character", "question": "このシルエットはだれ？", "silhouette": true, "explanation": "正解はキャラクター「{name}」でした！"},
+  {"id": "v5531", "type": "splash_silhouette_who", "genre": "シルエット", "poolMode": "weapon", "question": "このシルエットの武器の名前は？", "weaponQuestion": "このシルエットの武器の名前は？", "silhouette": true, "explanation": "正解は武器「{name}」でした！"}
 ]
