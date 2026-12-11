@@ -1761,3 +1761,148 @@ function escapeHtml(str) {
 window.getQuizVarietyQuestions = () => getVarietyCombinedPool();
 window.buildGenshinVarietyQuestion = buildVarietyQuestionObject;
 window.getQuizBgmQuestions = () => getBgmSourcePool();
+
+function applyQuizSilhouette(imgEl) {
+  if (!imgEl || imgEl.dataset.silApplied === '1' || imgEl.dataset.silProcessing === '1') return;
+  if (!imgEl.dataset.originalSrc) imgEl.dataset.originalSrc = imgEl.src;
+
+  imgEl.classList.add('is-silhouette');
+  imgEl.classList.remove('is-revealed', 'is-sil-ready', 'is-sil-fallback');
+
+  const process = () => {
+    if (!imgEl.classList.contains('is-silhouette')) return;
+    if (imgEl.dataset.silApplied === '1') return;
+    imgEl.dataset.silProcessing = '1';
+
+    try {
+      const natW = imgEl.naturalWidth;
+      const natH = imgEl.naturalHeight;
+      if (!natW || !natH) throw new Error('empty image');
+
+      const maxDim = 480;
+      const scale = Math.min(1, maxDim / Math.max(natW, natH));
+      const w = Math.max(1, Math.round(natW * scale));
+      const h = Math.max(1, Math.round(natH * scale));
+
+      const canvas = document.createElement('canvas');
+      canvas.width = w;
+      canvas.height = h;
+      const ctx = canvas.getContext('2d', { willReadFrequently: true });
+      ctx.drawImage(imgEl, 0, 0, w, h);
+
+      const imgData = ctx.getImageData(0, 0, w, h);
+      const data = imgData.data;
+
+      const corners = [
+        0,
+        (w - 1) * 4,
+        (h - 1) * w * 4,
+        ((h - 1) * w + (w - 1)) * 4,
+      ];
+      let bgR = 0, bgG = 0, bgB = 0, bgCount = 0;
+      for (const idx of corners) {
+        if (data[idx + 3] >= 30) {
+          bgR += data[idx];
+          bgG += data[idx + 1];
+          bgB += data[idx + 2];
+          bgCount++;
+        }
+      }
+
+      const total = w * h;
+      const isBg = new Uint8Array(total);
+
+      if (bgCount > 0) {
+        bgR = Math.round(bgR / bgCount);
+        bgG = Math.round(bgG / bgCount);
+        bgB = Math.round(bgB / bgCount);
+
+        const matchBg = (pIdx) => {
+          const i = pIdx * 4;
+          const a = data[i + 3];
+          if (a < 30) return true;
+          return (
+            Math.abs(data[i] - bgR) <= 24 &&
+            Math.abs(data[i + 1] - bgG) <= 24 &&
+            Math.abs(data[i + 2] - bgB) <= 24
+          );
+        };
+
+        const queue = new Int32Array(total);
+        let head = 0;
+        let tail = 0;
+
+        const pushIfBg = (pIdx) => {
+          if (!isBg[pIdx] && matchBg(pIdx)) {
+            isBg[pIdx] = 1;
+            queue[tail++] = pIdx;
+          }
+        };
+
+        for (let x = 0; x < w; x++) {
+          pushIfBg(x);
+          pushIfBg((h - 1) * w + x);
+        }
+        for (let y = 0; y < h; y++) {
+          pushIfBg(y * w);
+          pushIfBg(y * w + (w - 1));
+        }
+
+        while (head < tail) {
+          const cur = queue[head++];
+          const cx = cur % w;
+          const cy = (cur - cx) / w;
+          if (cx > 0) pushIfBg(cur - 1);
+          if (cx < w - 1) pushIfBg(cur + 1);
+          if (cy > 0) pushIfBg(cur - w);
+          if (cy < h - 1) pushIfBg(cur + w);
+        }
+      }
+
+      for (let p = 0; p < total; p++) {
+        const i = p * 4;
+        if (isBg[p] || data[i + 3] < 30) {
+          data[i + 3] = 0;
+        } else {
+          data[i] = 17;
+          data[i + 1] = 17;
+          data[i + 2] = 17;
+        }
+      }
+
+      ctx.putImageData(imgData, 0, 0);
+      const silUrl = canvas.toDataURL('image/png');
+      imgEl.dataset.silApplied = '1';
+      delete imgEl.dataset.silProcessing;
+      imgEl.src = silUrl;
+      imgEl.classList.add('is-sil-ready');
+    } catch (e) {
+      delete imgEl.dataset.silProcessing;
+      imgEl.classList.add('is-sil-fallback', 'is-sil-ready');
+    }
+  };
+
+  if (imgEl.complete && imgEl.naturalWidth > 0) {
+    process();
+  } else {
+    imgEl.addEventListener('load', process, { once: true });
+    imgEl.addEventListener('error', () => {
+      delete imgEl.dataset.silProcessing;
+    }, { once: true });
+  }
+}
+
+function revealQuizSilhouette(imgEl) {
+  if (!imgEl) return;
+  imgEl.classList.remove('is-silhouette', 'is-sil-ready', 'is-sil-fallback');
+  imgEl.classList.add('is-revealed');
+  delete imgEl.dataset.silProcessing;
+  delete imgEl.dataset.silApplied;
+  const orig = imgEl.dataset.originalSrc;
+  if (orig && imgEl.src !== orig) {
+    imgEl.src = orig;
+  }
+}
+
+window.applyQuizSilhouette = applyQuizSilhouette;
+window.revealQuizSilhouette = revealQuizSilhouette;
