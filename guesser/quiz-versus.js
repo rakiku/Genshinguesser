@@ -39,7 +39,7 @@
   let isMuted = localStorage.getItem(LS_MUTE_KEY) === '1';
   let isStreamerMode = localStorage.getItem(LS_STREAMER_KEY) === '1';
   let currentMediaKey = '';
-  let bgmStartedForRound = 0;
+  let bgmSyncedForRound = 0;
   let bgmEndedAutoTriggeredRound = 0;
   let inviteEpochParam = null;
 
@@ -345,7 +345,12 @@
       if (document.getElementById('quizVersusRoot')?.classList.contains('hidden')) return;
       if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA' || e.target.tagName === 'SELECT') return;
 
-      if (e.code === 'Space' && !currentSnap.bgmWaiting && (currentSnap.phase === 'buzzing' || canSendLateBuzz(currentSnap))) {
+      if (
+        e.code === 'Space' &&
+        currentSnap.phase !== 'preparing' &&
+        !currentSnap.bgmWaiting &&
+        (currentSnap.phase === 'buzzing' || canSendLateBuzz(currentSnap))
+      ) {
         e.preventDefault();
         triggerBuzz();
       } else if (e.code === 'Enter' && currentSnap.phase === 'answering_ready' && currentSnap.self?.isBuzzing) {
@@ -444,6 +449,7 @@
           imageUrl: built.media.imageUrl || '',
           audioUrl: built.media.audioUrl || '',
           videoUrl: built.media.videoUrl || '',
+          isSilhouette: Boolean(built.media.isSilhouette),
         } : null,
         explanation: built.explanation,
       };
@@ -469,6 +475,7 @@
         imageUrl: v.imageUrl || '',
         audioUrl: v.audioUrl || '',
         videoUrl: v.videoUrl || '',
+        isSilhouette: Boolean(v.isSilhouette),
       } : null,
       explanation: v.explanation || `正解は「${ans}」です。`,
     };
@@ -628,7 +635,7 @@
   }
 
   async function triggerBuzz() {
-    if (!currentSnap || currentSnap.status !== 'playing' || currentSnap.bgmWaiting) return;
+    if (!currentSnap || currentSnap.status !== 'playing' || currentSnap.phase === 'preparing' || currentSnap.bgmWaiting) return;
     if (currentSnap.phase !== 'buzzing' && !canSendLateBuzz(currentSnap)) return;
     const btn = document.getElementById('qvBuzzBtn');
     if (currentSnap.phase === 'buzzing' && btn && btn.disabled) return;
@@ -649,6 +656,10 @@
     if (snap.lastAction && snap.lastAction.id > lastActionSeenId) {
       lastActionSeenId = snap.lastAction.id;
       playSfxForAction(snap.lastAction);
+    }
+
+    if (snap.status === 'playing' && snap.question?.media) {
+      window.QuizMultiplayer.prepareRoundAssets?.(snap.roundNumber, snap.question.media);
     }
 
     if (snap.status === 'lobby') {
@@ -696,8 +707,15 @@
   function handleTimerUpdate(payload) {
     if (!currentSnap || currentSnap.status !== 'playing') return;
     currentSnap.remainingSeconds = payload.remainingSeconds;
+    if (payload.bgmPlayStartAt) {
+      currentSnap.bgmPlayStartAt = payload.bgmPlayStartAt;
+    }
     const el = document.getElementById('qvTimerText');
-    if (el) el.textContent = `残り ${payload.remainingSeconds} 秒`;
+    if (el) {
+      el.textContent = currentSnap.phase === 'preparing'
+        ? `同期待機 ${payload.remainingSeconds} 秒`
+        : `残り ${payload.remainingSeconds} 秒`;
+    }
 
     if (currentSnap.phase === 'round_result') {
       const cd = document.getElementById('qvResultCountdown');
@@ -933,7 +951,11 @@
     const roundBadge = document.getElementById('qvRoundBadge');
     if (roundBadge) roundBadge.textContent = roundLabel;
 
+    const preloadTxt = snap.preloadStatus
+      ? `素材同期中 ${snap.preloadStatus.readyCount}/${snap.preloadStatus.totalCount}`
+      : '素材同期中';
     const phaseLabels = {
+      preparing: preloadTxt,
       buzzing: snap.bgmWaiting ? `BGM待機（${snap.bgmWaitingSeconds || 3}秒）` : '早押し受付中',
       answering_ready: '解答準備（3秒）',
       answering_choices: '解答中（7秒）',
@@ -942,7 +964,11 @@
     const phaseBadge = document.getElementById('qvPhaseBadge');
     if (phaseBadge) phaseBadge.textContent = phaseLabels[snap.phase] || '';
     const timerText = document.getElementById('qvTimerText');
-    if (timerText) timerText.textContent = `残り ${snap.remainingSeconds ?? 0} 秒`;
+    if (timerText) {
+      timerText.textContent = snap.phase === 'preparing'
+        ? `同期待機 ${snap.remainingSeconds ?? 0} 秒`
+        : `残り ${snap.remainingSeconds ?? 0} 秒`;
+    }
 
     const hostBar = document.getElementById('qvHostPlayBar');
     const hostSel = document.getElementById('qvHostTransferSelect');
@@ -1043,6 +1069,9 @@
       if (snap.phase === 'round_result' && snap.roundResult) {
         stopTypewriter();
         qTextEl.textContent = snap.roundResult.question;
+      } else if (snap.phase === 'preparing') {
+        stopTypewriter();
+        qTextEl.textContent = '⏳ 画像・BGMを読み込み中… 全員の準備が整い次第スタートします';
       } else if (snap.question?.hiddenByRule) {
         stopTypewriter();
         qTextEl.textContent = '🙈 早押し解答中のため問題文は非表示です';
@@ -1068,7 +1097,7 @@
         snap.question.choiceDetails.some(c => isNamecardUrl(c.iconUrl))
       );
       const showPreChoices = Boolean(
-        (snap.phase !== 'round_result' &&
+        (snap.phase !== 'round_result' && snap.phase !== 'preparing' &&
           (snap.question?.isChoiceQuestion || hasPreChoiceImages) &&
           !snap.question?.hiddenByRule &&
           Array.isArray(snap.question?.choices) &&
@@ -1159,7 +1188,17 @@
     const isMyTeamLocked = snap.lockedTeamIndex === myTeam;
     const isMyBuzz = !!snap.self?.isBuzzing;
 
-    if (snap.phase === 'buzzing') {
+    if (snap.phase === 'preparing') {
+      buzzArea?.classList.remove('hidden');
+      const buzzBtn = document.getElementById('qvBuzzBtn');
+      const buzzHint = document.getElementById('qvBuzzHint');
+      if (buzzBtn) buzzBtn.disabled = true;
+      if (buzzHint) {
+        const pStatus = snap.preloadStatus;
+        const countTxt = pStatus ? `（準備完了 ${pStatus.readyCount}/${pStatus.totalCount} 人）` : '';
+        buzzHint.textContent = `⏳ 画像・BGMを先読み中です${countTxt}…`;
+      }
+    } else if (snap.phase === 'buzzing') {
       buzzArea?.classList.remove('hidden');
       const buzzBtn = document.getElementById('qvBuzzBtn');
       const buzzHint = document.getElementById('qvBuzzHint');
@@ -1294,7 +1333,7 @@
         box.innerHTML = '';
         box.classList.add('hidden');
         currentMediaKey = '';
-        bgmStartedForRound = 0;
+        bgmSyncedForRound = 0;
         bgmEndedAutoTriggeredRound = 0;
       }
       return;
@@ -1305,7 +1344,7 @@
       stopVersusMedia();
       box.innerHTML = '';
       currentMediaKey = key;
-      bgmStartedForRound = 0;
+      bgmSyncedForRound = 0;
       bgmEndedAutoTriggeredRound = 0;
 
       if (media.imageUrl) {
@@ -1313,7 +1352,9 @@
         img.src = media.imageUrl;
         img.alt = '問題画像';
         img.id = 'qvMediaImg';
-        img.className = `quiz-media-img${isNamecardUrl(media.imageUrl) ? ' is-namecard-img' : ''}`;
+        const ncClass = isNamecardUrl(media.imageUrl) ? ' is-namecard-img' : '';
+        const silClass = media.isSilhouette ? ' is-silhouette' : '';
+        img.className = `quiz-media-img${ncClass}${silClass}`;
         img.onerror = () => img.remove();
         box.appendChild(img);
       }
@@ -1326,6 +1367,7 @@
 
         const audio = document.createElement('audio');
         audio.src = media.audioUrl;
+        audio.preload = 'auto';
         audio.volume = getSavedAudioVolume();
         audio.muted = getSavedAudioMuted();
         audio.controls = true;
@@ -1368,10 +1410,19 @@
 
     const imgEl = document.getElementById('qvMediaImg');
     if (imgEl) {
-      if (snap.question?.hiddenByRule && snap.phase !== 'round_result') {
+      if ((snap.question?.hiddenByRule || snap.phase === 'preparing') && snap.phase !== 'round_result') {
         imgEl.classList.add('hidden');
       } else {
         imgEl.classList.remove('hidden');
+      }
+      if (media.isSilhouette) {
+        if (snap.phase === 'round_result') {
+          imgEl.classList.remove('is-silhouette');
+          imgEl.classList.add('is-revealed');
+        } else {
+          imgEl.classList.add('is-silhouette');
+          imgEl.classList.remove('is-revealed');
+        }
       }
     }
 
@@ -1380,7 +1431,13 @@
     if (audioEl) {
       const isBgmRound = Boolean(snap.isBgmRound || media.audioUrl);
 
-      if (snap.phase === 'buzzing') {
+      if (snap.phase === 'preparing') {
+        window.QuizMultiplayer.clearBgmSyncTimers?.();
+        if (!audioEl.paused) {
+          try { audioEl.pause(); } catch (e) { /* noop */ }
+        }
+        if (bgmBadge) bgmBadge.textContent = '⏳ BGM先読み・同期待機中…';
+      } else if (snap.phase === 'buzzing') {
         if (snap.bgmWaiting) {
           audioEl.loop = isBgmRound;
           if (!audioEl.paused) {
@@ -1389,20 +1446,38 @@
           if (bgmBadge) {
             bgmBadge.textContent = `⏳ BGM再生開始まであと ${snap.bgmWaitingSeconds || 3} 秒…`;
           }
+          if (snap.bgmPlayStartAt && bgmSyncedForRound !== snap.roundNumber) {
+            bgmSyncedForRound = snap.roundNumber;
+            window.QuizMultiplayer.syncAudioToPlayStartAt?.(audioEl, snap.bgmPlayStartAt, () => {
+              if (bgmBadge) {
+                bgmBadge.textContent = isBgmRound
+                  ? '🎶 BGMループ再生中（早押しで一時停止）'
+                  : '🎶 BGM再生中（早押しで停止）';
+              }
+            });
+          }
         } else {
           audioEl.loop = isBgmRound;
-          if (bgmStartedForRound !== snap.roundNumber) {
-            bgmStartedForRound = snap.roundNumber;
-            try { audioEl.currentTime = 0; } catch (e) { /* noop */ }
+          if (snap.bgmPlayStartAt && bgmSyncedForRound !== snap.roundNumber) {
+            bgmSyncedForRound = snap.roundNumber;
+            window.QuizMultiplayer.syncAudioToPlayStartAt?.(audioEl, snap.bgmPlayStartAt, () => {
+              if (bgmBadge) {
+                bgmBadge.textContent = isBgmRound
+                  ? '🎶 BGMループ再生中（早押しで一時停止）'
+                  : '🎶 BGM再生中（早押しで停止）';
+              }
+            });
+          } else {
+            if (bgmBadge) {
+              bgmBadge.textContent = isBgmRound
+                ? '🎶 BGMループ再生中（早押しで一時停止）'
+                : '🎶 BGM再生中（早押しで停止）';
+            }
+            if (audioEl.paused) audioEl.play().catch(() => {});
           }
-          if (bgmBadge) {
-            bgmBadge.textContent = isBgmRound
-              ? '🎶 BGMループ再生中（早押しで一時停止）'
-              : '🎶 BGM再生中（早押しで停止）';
-          }
-          if (audioEl.paused) audioEl.play().catch(() => {});
         }
       } else if (snap.phase === 'round_result') {
+        window.QuizMultiplayer.clearBgmSyncTimers?.();
         audioEl.loop = false;
         if (bgmBadge) {
           bgmBadge.textContent = '🎶 解説中：BGM再生継続中（ループなし）';
@@ -1411,6 +1486,7 @@
           audioEl.play().catch(() => {});
         }
       } else {
+        window.QuizMultiplayer.clearBgmSyncTimers?.();
         if (bgmBadge) bgmBadge.textContent = '⏸ BGM一時停止中';
         if (!audioEl.paused) {
           try { audioEl.pause(); } catch (e) { /* noop */ }
@@ -1420,7 +1496,8 @@
   }
 
   function stopVersusMedia() {
-    bgmStartedForRound = 0;
+    window.QuizMultiplayer.clearBgmSyncTimers?.();
+    bgmSyncedForRound = 0;
     bgmEndedAutoTriggeredRound = 0;
     const audio = document.getElementById('qvMediaAudio');
     if (audio) {
