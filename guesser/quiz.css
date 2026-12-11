@@ -163,7 +163,17 @@
   border: 1px solid var(--border);
   transition: filter .3s ease;
 }
+.quiz-media-img.is-silhouette {
+  filter: brightness(0);
+  background: rgba(255, 255, 255, 0.88);
+  pointer-events: none;
+  user-select: none;
+  -webkit-user-drag: none;
+}
 
+.quiz-media-img.is-revealed {
+  filter: none;
+}
 
 .quiz-media-audio {
   width: 100%;
