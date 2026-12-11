@@ -1349,14 +1349,15 @@
 
       if (media.imageUrl) {
         const img = document.createElement('img');
-        img.src = media.imageUrl;
         img.alt = '問題画像';
         img.id = 'qvMediaImg';
         const ncClass = isNamecardUrl(media.imageUrl) ? ' is-namecard-img' : '';
         const silClass = media.isSilhouette ? ' is-silhouette' : '';
         img.className = `quiz-media-img${ncClass}${silClass}`;
+        img.dataset.originalSrc = media.imageUrl;
         img.onerror = () => img.remove();
         box.appendChild(img);
+        img.src = media.imageUrl;
       }
 
       if (media.audioUrl) {
@@ -1417,11 +1418,17 @@
       }
       if (media.isSilhouette) {
         if (snap.phase === 'round_result' || !media.isSilhouette) {
-        imgEl.classList.remove('is-silhouette');
-        imgEl.classList.add('is-revealed');
+        if (window.revealQuizSilhouette) window.revealQuizSilhouette(imgEl);
+        else {
+          imgEl.classList.remove('is-silhouette', 'is-sil-ready', 'is-sil-fallback');
+          imgEl.classList.add('is-revealed');
+        }
       } else {
-        imgEl.classList.add('is-silhouette');
-        imgEl.classList.remove('is-revealed');
+        if (window.applyQuizSilhouette) window.applyQuizSilhouette(imgEl);
+        else {
+          imgEl.classList.add('is-silhouette', 'is-sil-fallback');
+          imgEl.classList.remove('is-revealed');
+        }
       }
 
     const audioEl = document.getElementById('qvMediaAudio');
