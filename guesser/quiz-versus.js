@@ -1432,8 +1432,6 @@
     }
 
     const audioEl = document.getElementById('qvMediaAudio');
-
-    const audioEl = document.getElementById('qvMediaAudio');
     const bgmBadge = document.getElementById('qvBgmBadge');
     if (audioEl) {
       const isBgmRound = Boolean(snap.isBgmRound || media.audioUrl);
