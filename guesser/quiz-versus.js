@@ -1416,15 +1416,13 @@
         imgEl.classList.remove('hidden');
       }
       if (media.isSilhouette) {
-        if (snap.phase === 'round_result') {
-          imgEl.classList.remove('is-silhouette');
-          imgEl.classList.add('is-revealed');
-        } else {
-          imgEl.classList.add('is-silhouette');
-          imgEl.classList.remove('is-revealed');
-        }
+        if (snap.phase === 'round_result' || !media.isSilhouette) {
+        imgEl.classList.remove('is-silhouette');
+        imgEl.classList.add('is-revealed');
+      } else {
+        imgEl.classList.add('is-silhouette');
+        imgEl.classList.remove('is-revealed');
       }
-    }
 
     const audioEl = document.getElementById('qvMediaAudio');
     const bgmBadge = document.getElementById('qvBgmBadge');
