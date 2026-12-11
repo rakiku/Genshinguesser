@@ -1416,7 +1416,6 @@
       } else {
         imgEl.classList.remove('hidden');
       }
-      if (media.isSilhouette) {
         if (snap.phase === 'round_result' || !media.isSilhouette) {
         if (window.revealQuizSilhouette) window.revealQuizSilhouette(imgEl);
         else {
