@@ -1123,14 +1123,18 @@ function renderSoloMedia(media) {
 
   if (media.imageUrl) {
     const img = document.createElement('img');
-    img.src = media.imageUrl;
     img.alt = '問題画像';
     const ncClass = isNamecardUrl(media.imageUrl) ? ' is-namecard-img' : '';
     const silClass = media.isSilhouette ? ' is-silhouette' : '';
     img.className = `quiz-media-img${ncClass}${silClass}`;
     img.id = 'soloMediaImg';
+    img.dataset.originalSrc = media.imageUrl;
     img.onerror = () => img.remove();
     box.appendChild(img);
+    img.src = media.imageUrl;
+    if (media.isSilhouette) {
+      applyQuizSilhouette(img);
+    }
   }
   if (media.audioUrl) {
     const badge = document.createElement('span');
@@ -1452,10 +1456,8 @@ function submitAnswer(value, clickedBtn = null) {
 
   const soloImg = document.getElementById('soloMediaImg');
   if (soloImg && soloImg.classList.contains('is-silhouette')) {
-    soloImg.classList.remove('is-silhouette');
-    soloImg.classList.add('is-revealed');
+    revealQuizSilhouette(soloImg);
   }
-
   const audio = document.getElementById('soloMediaAudio');
   if (audio) {
     if (quizKind === 'bgm' || currentQuestion?.kind === 'bgm') {
