@@ -5524,5 +5524,6 @@
   {"id": "v5523", "genre": "世界観・キャラクター・一般知識", "question": "イベント配布武器「銀灯」が配布されたバージョンは？", "answer": "Ver.7.1", "acceptAnswers": ["Ver7.1", "7.1", "ver7.1", "ver.7.1"], "dummyChoices": ["Ver.Luna I", "Ver.Luna III", "Ver.5.8"], "explanation": "「銀灯」はVer.7.1で配布された武器です。"},
   {"id": "v5524", "type": "namecard_who", "genre": "名刺", "question": "この画像の名刺は誰の？", "explanation": "この名刺は「{name}」の名刺です。"},
   {"id": "v5525", "type": "namecard_which", "genre": "名刺", "question": "「{name}」の名刺はどれ？", "showChoicesBeforeBuzz": true, "forceChoice": true, "explanation": "「{name}」の名刺は {answer} 番です。"},
-  {"id": "v5526", "type": "bgm_character", "genre": "BGM", "question": "このBGMが使われたキャラクターは誰？", "bgmOnly": true, "explanation": "曲名「{title}」（{vol} / {detail}）"}
+  {"id": "v5526", "type": "bgm_character", "genre": "BGM", "question": "このBGMが使われたキャラクターは誰？", "bgmOnly": true, "explanation": "曲名「{title}」（{vol} / {detail}）"},
+  {"id": "v5527", "type": "splash_silhouette_who","genre": "シルエット","poolMode": "both","question": "このキャラクターの名前は？","weaponQuestion": "この武器の名前は？","silhouette": true,"explanation": "「{name}」でした！" }
 ]
