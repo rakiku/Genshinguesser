@@ -164,11 +164,25 @@
   transition: filter .3s ease;
 }
 .quiz-media-img.is-silhouette {
-  filter: brightness(0);
-  background: rgba(255, 255, 255, 0.88);
+  background: rgba(255, 255, 255, 0.9);
+  opacity: 0;
   pointer-events: none;
   user-select: none;
   -webkit-user-drag: none;
+}
+
+.quiz-media-img.is-silhouette.is-sil-ready {
+  opacity: 1;
+}
+
+.quiz-media-img.is-silhouette.is-sil-fallback {
+  filter: brightness(0);
+  opacity: 1;
+}
+
+.quiz-media-img.is-revealed {
+  filter: none;
+  opacity: 1;
 }
 
 .quiz-media-img.is-revealed {
