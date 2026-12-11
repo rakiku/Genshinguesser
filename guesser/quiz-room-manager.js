@@ -42,7 +42,9 @@
 
   const NO_BUZZ_LIMIT_MS = 20000;
   const ROUND_BUZZ_BUDGET_MS = 30000;
+  const MEDIA_PRELOAD_TIMEOUT_MS = 5000;
   const BGM_START_DELAY_MS = 3000;
+  const BGM_SYNC_LEAD_MS = 350;
   const ANSWER_READY_MS = 3000;
   const ANSWER_CHOICE_MS = 7000;
   const ROUND_RESULT_MS = 5000;
@@ -94,6 +96,10 @@
     return Boolean(q && (q.kind === 'bgm' || (q.media && q.media.audioUrl)));
   }
 
+  function hasQuestionMediaAssets(q) {
+    return Boolean(q && q.media && (q.media.imageUrl || q.media.audioUrl || q.media.videoUrl));
+  }
+
   class QuizRoomManager {
     constructor(options = {}) {
       this.rooms = new Map();
@@ -142,6 +148,7 @@
         usedQuestionKeys: new Set(),
 
         currentQuestion: null,
+        readyPlayerKeys: new Set(),
         lockedTeamIndex: null,
         wrongChoicesByTeam: {},
         roundMissLog: [],
@@ -157,6 +164,7 @@
         roundBuzzElapsedMs: 0,
         buzzSegmentStartedAt: null,
         bgmDelayEndsAt: null,
+        bgmPlayStartAt: null,
         lastBuzzTimeSec: null,
 
         revealBaseCount: 0,
@@ -226,12 +234,16 @@
       if (idx < 0) return { deleted: false, room };
 
       const player = room.players[idx];
+      room.readyPlayerKeys?.delete(playerKey);
+
       if (room.status === 'lobby') {
         room.players.splice(idx, 1);
       } else {
         player.connected = false;
         if (room.status === 'playing' && room.buzzPlayerKey === player.key) {
           this.handleMissOrTimeout(room, player, 'left', null);
+        } else if (room.status === 'playing' && room.phase === 'preparing') {
+          this.checkAndActivateBuzzingIfReady(room);
         }
       }
 
@@ -251,10 +263,14 @@
       const player = room.players.find(p => p.key === playerKey);
       if (!player) return null;
       player.connected = false;
+      room.readyPlayerKeys?.delete(playerKey);
+
       if (room.status === 'lobby' && !player.isHost) {
         room.players = room.players.filter(p => p.key !== playerKey);
       } else if (room.status === 'playing' && room.buzzPlayerKey === player.key) {
         this.handleMissOrTimeout(room, player, 'left', null);
+      } else if (room.status === 'playing' && room.phase === 'preparing') {
+        this.checkAndActivateBuzzingIfReady(room);
       }
       room.updatedAt = this.now();
       room.lastAction = { id: this.nextEventId(), type: 'player_disconnected', at: this.now(), playerName: player.name };
@@ -270,6 +286,8 @@
       if (idx < 0) throw new Error('対象のプレイヤーが見つかりません。');
       const target = room.players[idx];
       if (target.key === host.key) throw new Error('自分自身はキックできません。');
+
+      room.readyPlayerKeys?.delete(target.key);
 
       if (room.status === 'playing' && room.buzzPlayerKey === target.key) {
         const now = this.now();
@@ -290,6 +308,10 @@
       }
 
       room.players.splice(idx, 1);
+      if (room.status === 'playing' && room.phase === 'preparing') {
+        this.checkAndActivateBuzzingIfReady(room);
+      }
+
       room.updatedAt = this.now();
       room.lastAction = {
         id: this.nextEventId(),
@@ -355,6 +377,7 @@
         usedQuestionKeys: Array.from(room.usedQuestionKeys || []),
 
         currentQuestion: room.currentQuestion ? JSON.parse(JSON.stringify(room.currentQuestion)) : null,
+        readyPlayerKeys: Array.from(room.readyPlayerKeys || []),
         lockedTeamIndex: room.lockedTeamIndex,
         wrongChoicesByTeam: JSON.parse(JSON.stringify(room.wrongChoicesByTeam || {})),
         roundMissLog: [...(room.roundMissLog || [])],
@@ -369,6 +392,7 @@
         roundBuzzBudgetMs: room.roundBuzzBudgetMs,
         roundBuzzElapsedMs: room.roundBuzzElapsedMs,
         bgmDelayRemainingMs: room.bgmDelayEndsAt ? Math.max(0, room.bgmDelayEndsAt - now) : 0,
+        bgmPlayStartOffsetMs: room.bgmPlayStartAt ? (room.bgmPlayStartAt - now) : null,
         buzzSegmentElapsedMs: (room.phase === 'buzzing' && (!room.bgmDelayEndsAt || now >= room.bgmDelayEndsAt))
           ? Math.max(0, now - (room.buzzSegmentStartedAt || now))
           : 0,
@@ -397,6 +421,9 @@
       const bgmDelayEndsAt = (state.bgmDelayRemainingMs && state.bgmDelayRemainingMs > 0)
         ? now + state.bgmDelayRemainingMs
         : null;
+      const bgmPlayStartAt = (state.bgmPlayStartOffsetMs !== null && state.bgmPlayStartOffsetMs !== undefined)
+        ? (now + state.bgmPlayStartOffsetMs)
+        : null;
 
       const room = {
         code: state.code,
@@ -415,6 +442,7 @@
         usedQuestionKeys: new Set(state.usedQuestionKeys || []),
 
         currentQuestion: state.currentQuestion || null,
+        readyPlayerKeys: new Set(state.readyPlayerKeys || []),
         lockedTeamIndex: state.lockedTeamIndex ?? null,
         wrongChoicesByTeam: state.wrongChoicesByTeam || {},
         roundMissLog: state.roundMissLog || [],
@@ -431,6 +459,7 @@
         roundBuzzBudgetMs: state.roundBuzzBudgetMs ?? ROUND_BUZZ_BUDGET_MS,
         roundBuzzElapsedMs: state.roundBuzzElapsedMs ?? 0,
         bgmDelayEndsAt,
+        bgmPlayStartAt,
         buzzSegmentStartedAt: bgmDelayEndsAt || (now - (state.buzzSegmentElapsedMs || 0)),
         lastBuzzTimeSec: state.lastBuzzTimeSec ?? null,
 
@@ -613,6 +642,7 @@
       room.status = 'lobby';
       room.phase = 'lobby';
       room.currentQuestion = null;
+      room.readyPlayerKeys = new Set();
       room.lockedTeamIndex = null;
       room.wrongChoicesByTeam = {};
       room.roundMissLog = [];
@@ -623,6 +653,7 @@
       room.buzzPlayerKey = null;
       room.buzzTeamIndex = null;
       room.bgmDelayEndsAt = null;
+      room.bgmPlayStartAt = null;
       room.phaseEndsAt = null;
       room.lastTimerSecond = null;
       room.roundResult = null;
@@ -652,10 +683,11 @@
 
       const now = this.now();
       const isBgm = isBgmQuestion(q);
-      const bgmDelayEndsAt = isBgm ? (now + BGM_START_DELAY_MS) : null;
+      const needsPreload = hasQuestionMediaAssets(q);
 
       room.roundNumber += 1;
       room.currentQuestion = q;
+      room.readyPlayerKeys = new Set();
       room.lockedTeamIndex = null;
       room.wrongChoicesByTeam = {};
       room.roundMissLog = [];
@@ -669,17 +701,67 @@
 
       room.roundBuzzBudgetMs = ROUND_BUZZ_BUDGET_MS;
       room.roundBuzzElapsedMs = 0;
-      room.bgmDelayEndsAt = bgmDelayEndsAt;
-      room.buzzSegmentStartedAt = isBgm ? bgmDelayEndsAt : now;
       room.lastBuzzTimeSec = null;
-
       room.revealBaseCount = room.rules.displayMode === 'instant' ? text.length : 1;
       room.revealCharsPerSec = charsPerSec;
-      room.revealSegmentStartedAt = now;
+      room.lastTimerSecond = null;
+      room.updatedAt = now;
+
+      if (needsPreload) {
+        room.phase = 'preparing';
+        room.bgmDelayEndsAt = null;
+        room.bgmPlayStartAt = null;
+        room.buzzSegmentStartedAt = null;
+        room.revealSegmentStartedAt = null;
+        room.phaseEndsAt = now + MEDIA_PRELOAD_TIMEOUT_MS;
+        room.lastAction = {
+          id: this.nextEventId(),
+          type: actionType,
+          at: now,
+          roundNumber: room.roundNumber,
+        };
+      } else {
+        this.activateBuzzingPhase(room, now, isBgm, actionType);
+      }
+    }
+
+    markMediaReady({ code, playerKey }) {
+      const room = this.getRoom(code);
+      if (!room || room.status !== 'playing') return { room, activated: false };
+      if (!room.readyPlayerKeys) room.readyPlayerKeys = new Set();
+      if (playerKey) room.readyPlayerKeys.add(playerKey);
+
+      if (room.phase === 'preparing') {
+        const activated = this.checkAndActivateBuzzingIfReady(room);
+        return { room, activated };
+      }
+      return { room, activated: false };
+    }
+
+    checkAndActivateBuzzingIfReady(room) {
+      if (!room || room.status !== 'playing' || room.phase !== 'preparing') return false;
+      const connectedPlayers = room.players.filter(p => p.connected);
+      if (connectedPlayers.length === 0) return false;
+      const allReady = connectedPlayers.every(p => room.readyPlayerKeys && room.readyPlayerKeys.has(p.key));
+      if (!allReady) return false;
+
+      const now = this.now();
+      const isBgm = isBgmQuestion(room.currentQuestion);
+      this.activateBuzzingPhase(room, now, isBgm, 'buzzing_started');
+      return true;
+    }
+
+    activateBuzzingPhase(room, now, isBgm, actionType = 'buzzing_started') {
+      const bgmDelayEndsAt = isBgm ? (now + BGM_START_DELAY_MS) : null;
+      const bgmPlayStartAt = isBgm ? (now + BGM_START_DELAY_MS + BGM_SYNC_LEAD_MS) : null;
 
       room.phase = 'buzzing';
+      room.bgmDelayEndsAt = bgmDelayEndsAt;
+      room.bgmPlayStartAt = bgmPlayStartAt;
+      room.buzzSegmentStartedAt = isBgm ? (bgmPlayStartAt || bgmDelayEndsAt) : now;
+      room.revealSegmentStartedAt = now;
       room.phaseEndsAt = isBgm
-        ? (bgmDelayEndsAt + ROUND_BUZZ_BUDGET_MS)
+        ? ((bgmPlayStartAt || bgmDelayEndsAt) + ROUND_BUZZ_BUDGET_MS)
         : (now + Math.min(NO_BUZZ_LIMIT_MS, room.roundBuzzBudgetMs));
       room.lastTimerSecond = null;
       room.updatedAt = now;
@@ -688,6 +770,7 @@
         type: actionType,
         at: now,
         roundNumber: room.roundNumber,
+        bgmPlayStartAt,
       };
     }
 
@@ -696,12 +779,13 @@
       if (room.status !== 'playing') {
         throw new Error('現在はプレイ中ではありません。');
       }
-      if (room.phase === 'round_result' || room.phase === 'finished') {
+      if (room.phase === 'preparing' || room.phase === 'round_result' || room.phase === 'finished') {
         return room;
       }
 
       const now = this.now();
-      if (room.phase === 'buzzing' && room.bgmDelayEndsAt && now < room.bgmDelayEndsAt) {
+      const bgmGateMs = room.bgmPlayStartAt || room.bgmDelayEndsAt;
+      if (room.phase === 'buzzing' && bgmGateMs && now < bgmGateMs) {
         throw new Error('BGMの再生開始をお待ちください。');
       }
 
@@ -974,8 +1058,8 @@
       room.buzzPlayerKey = null;
       room.buzzTeamIndex = null;
       room.bgmDelayEndsAt = null;
+      room.bgmPlayStartAt = null;
       room.phase = 'round_result';
-      // BGM問題は曲が終わるかホストが押すまで解説BGMを流し続ける
       room.phaseEndsAt = isBgm ? null : (now + ROUND_RESULT_MS);
       room.lastTimerSecond = null;
       room.updatedAt = now;
@@ -1055,6 +1139,7 @@
       room.phase = 'finished';
       room.winnerTeamIndex = winnerTeamIndex;
       room.bgmDelayEndsAt = null;
+      room.bgmPlayStartAt = null;
       room.phaseEndsAt = null;
       room.lastTimerSecond = null;
       room.updatedAt = this.now();
@@ -1074,8 +1159,14 @@
 
       const now = this.now();
 
-      // BGMの3秒待機終了を検知して全員に再生開始＆早押し解放を通知
-      if (room.phase === 'buzzing' && room.bgmDelayEndsAt && now >= room.bgmDelayEndsAt) {
+      if (room.phase === 'preparing' && room.phaseEndsAt && now >= room.phaseEndsAt) {
+        const isBgm = isBgmQuestion(room.currentQuestion);
+        this.activateBuzzingPhase(room, now, isBgm, 'buzzing_started');
+        return { changed: true, timerChanged: true, remainingSeconds: this.getRemainingSeconds(room), room };
+      }
+
+      const bgmGateMs = room.bgmPlayStartAt || room.bgmDelayEndsAt;
+      if (room.phase === 'buzzing' && bgmGateMs && now >= bgmGateMs) {
         room.bgmDelayEndsAt = null;
         room.lastTimerSecond = this.getRemainingSeconds(room);
         return { changed: true, timerChanged: true, remainingSeconds: room.lastTimerSecond, room };
@@ -1162,7 +1253,8 @@
       const isAnsweringSelf = room.phase === 'answering_choices' && room.buzzPlayerKey === viewerPlayerKey;
       const isChoiceQuestion = Boolean(room.currentQuestion && room.currentQuestion.isChoiceQuestion);
       const isBgm = Boolean(room.currentQuestion && isBgmQuestion(room.currentQuestion));
-      const bgmWaiting = Boolean(room.phase === 'buzzing' && room.bgmDelayEndsAt && now < room.bgmDelayEndsAt);
+      const bgmGateMs = room.bgmPlayStartAt || room.bgmDelayEndsAt;
+      const bgmWaiting = Boolean(room.phase === 'buzzing' && bgmGateMs && now < bgmGateMs);
 
       const hideQuestionNow = Boolean(
         room.rules.hideQuestionOnBuzz && isAnsweringPhase && !isSpectator && !isChoiceQuestion
@@ -1191,6 +1283,7 @@
             imageUrl: hideQuestionNow ? '' : (q.media.imageUrl || ''),
             videoUrl: hideQuestionNow ? '' : (q.media.videoUrl || ''),
             audioUrl: q.media.audioUrl || '',
+            isSilhouette: Boolean(q.media.isSilhouette),
           } : null,
           choices: canReceiveChoices ? [...(q.choices || [])] : [],
           choiceDetails: canReceiveChoices ? (q.choiceDetails || []).map(c => ({ ...c })) : [],
@@ -1210,6 +1303,8 @@
         memberCount: room.players.filter(p => p.teamIndex === t.index && p.connected).length,
       }));
 
+      const connectedPlayers = room.players.filter(p => p.connected);
+      const readyCount = connectedPlayers.filter(p => room.readyPlayerKeys && room.readyPlayerKeys.has(p.key)).length;
       const buzzPlayer = room.players.find(p => p.key === room.buzzPlayerKey) || null;
       const myWrongChoices = viewer && viewer.teamIndex >= 0
         ? [...(room.wrongChoicesByTeam[viewer.teamIndex] || [])]
@@ -1217,6 +1312,7 @@
       const nextAutoHost = this.pickNextHost(room, room.hostKey);
 
       return {
+        serverNow: now,
         roomCode: room.code,
         epoch: room.epoch || 1,
         status: room.status,
@@ -1245,7 +1341,13 @@
           isHost: viewer.isHost,
           isSpectator,
           isBuzzing: room.buzzPlayerKey === viewer.key,
+          isMediaReady: Boolean(room.readyPlayerKeys && room.readyPlayerKeys.has(viewer.key)),
         } : null,
+        preloadStatus: {
+          isPreparing: room.phase === 'preparing',
+          readyCount,
+          totalCount: connectedPlayers.length,
+        },
         nextAutoHostId: nextAutoHost ? nextAutoHost.id : null,
         lockedTeamIndex: room.lockedTeamIndex,
         myTeamWrongChoices: myWrongChoices,
@@ -1256,7 +1358,8 @@
         buzzPlayerName: buzzPlayer ? buzzPlayer.name : null,
         isBgmRound: isBgm,
         bgmWaiting,
-        bgmWaitingSeconds: bgmWaiting ? Math.max(1, Math.ceil((room.bgmDelayEndsAt - now) / 1000)) : 0,
+        bgmWaitingSeconds: bgmWaiting ? Math.max(1, Math.ceil((bgmGateMs - now) / 1000)) : 0,
+        bgmPlayStartAt: room.bgmPlayStartAt || null,
         resultWaitingHostOrAudio: Boolean(room.phase === 'round_result' && room.phaseEndsAt === null),
         remainingSeconds: room.status === 'playing' ? this.getRemainingSeconds(room) : null,
         remainingMs: room.phaseEndsAt ? Math.max(0, room.phaseEndsAt - now) : 0,
@@ -1272,8 +1375,9 @@
 
     getRemainingSeconds(room) {
       const now = this.now();
-      if (room.phase === 'buzzing' && room.bgmDelayEndsAt && now < room.bgmDelayEndsAt) {
-        return Math.max(1, Math.ceil((room.bgmDelayEndsAt - now) / 1000));
+      const bgmGateMs = room.bgmPlayStartAt || room.bgmDelayEndsAt;
+      if (room.phase === 'buzzing' && bgmGateMs && now < bgmGateMs) {
+        return Math.max(1, Math.ceil((bgmGateMs - now) / 1000));
       }
       if (!room.phaseEndsAt) return null;
       return Math.max(0, Math.ceil((room.phaseEndsAt - now) / 1000));
