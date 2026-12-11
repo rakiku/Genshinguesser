@@ -494,7 +494,7 @@ function rebuildVarietyHelpers() {
   readingMap = new Map();
 
   for (const v of varietyQuestions) {
-    if (!v || !v.answer || v.type === 'namecard_who' || v.type === 'namecard_which' || v.type === 'splash_silhouette_who') continue;
+    if (!v || !v.answer || v.type === 'namecard_who' || v.type === 'namecard_which' || v.type === 'splash_silhouette_who' || v.type === 'splash_who') continue;
     const list = readingMap.get(v.answer) || [];
     if (Array.isArray(v.acceptAnswers)) {
       v.acceptAnswers.forEach(a => {
@@ -523,7 +523,7 @@ function rebuildVarietyHelpers() {
     if (!v || v.type === 'namecard_which') continue;
     const ans = v.type === 'namecard_who'
       ? v._namecardTarget?.name
-      : (v.type === 'splash_silhouette_who' ? v._splashTarget?.target?.name : v.answer);
+      : ((v.type === 'splash_silhouette_who' || v.type === 'splash_who') ? v._splashTarget?.target?.name : v.answer);
     if (!ans) continue;
     if (!map.has(ans)) {
       map.set(ans, { answer: ans, acceptAnswers: getCharAcceptAnswers(ans) });
@@ -581,7 +581,7 @@ function getExpandedVarietyQuestions() {
           });
         }
       }
-    } else if (v.type === 'splash_silhouette_who') {
+    } else if (v.type === 'splash_silhouette_who' || v.type === 'splash_who') {
       const poolMode = v.poolMode || 'both';
       if ((poolMode === 'both' || poolMode === 'character') && charSplashList.length > 0) {
         for (const item of charSplashList) {
@@ -704,7 +704,7 @@ function buildVarietyQuestionObject(v, kindOverride = null) {
   }
 
   // ③ ガチャスプラッシュ（キャラ／武器）シルエット問題
-  if (v && v.type === 'splash_silhouette_who') {
+  if (v && (v.type === 'splash_silhouette_who' || v.type === 'splash_who')) {
     const picked = v._splashTarget || pickRandomSplashTarget(v.poolMode || 'both');
     if (picked) {
       const { splashKind, defaultQ, target, dummies } = picked;
@@ -732,7 +732,7 @@ function buildVarietyQuestionObject(v, kindOverride = null) {
           imageUrl: target.imageUrl,
           audioUrl: '',
           videoUrl: '',
-          isSilhouette: v.silhouette !== false,
+          isSilhouette: typeof v.silhouette === 'boolean' ? v.silhouette : (v.type === 'splash_silhouette_who'),
         },
         explanation: expText,
       };
