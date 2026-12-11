@@ -520,8 +520,10 @@ function rebuildVarietyHelpers() {
 
   const map = new Map();
   for (const v of [...getExpandedVarietyQuestions(), ...bgmList]) {
-    if (!v || !v.answer || v.type === 'namecard_which') continue;
-    const ans = v.type === 'namecard_who' ? v._namecardTarget.name : v.answer;
+    if (!v || v.type === 'namecard_which') continue;
+    const ans = v.type === 'namecard_who'
+      ? v._namecardTarget?.name
+      : (v.type === 'splash_silhouette_who' ? v._splashTarget?.target?.name : v.answer);
     if (!ans) continue;
     if (!map.has(ans)) {
       map.set(ans, { answer: ans, acceptAnswers: getCharAcceptAnswers(ans) });
@@ -537,34 +539,39 @@ function getCharAcceptAnswers(charName) {
   return Array.from(set);
 }
 
-function pickRandomSplashTarget(poolMode = 'both') {
-  const pools = [];
-  if ((poolMode === 'both' || poolMode === 'character') && charSplashList.length > 0) {
-    pools.push({ kind: 'character', items: charSplashList, defaultQ: 'このキャラクターの名前は？' });
-  }
-  if ((poolMode === 'both' || poolMode === 'weapon') && weaponSplashList.length > 0) {
-    pools.push({ kind: 'weapon', items: weaponSplashList, defaultQ: 'この武器の名前は？' });
-  }
-  if (pools.length === 0) return null;
-
-  const chosenPool = pools[Math.floor(Math.random() * pools.length)];
-  const target = chosenPool.items[Math.floor(Math.random() * chosenPool.items.length)];
-  const dummies = shuffleArray(chosenPool.items.filter(x => x.name !== target.name))
+function buildSplashTargetEntry(splashKind, target, poolItems) {
+  const defaultQ = splashKind === 'weapon' ? 'この武器の名前は？' : 'このキャラクターの名前は？';
+  const dummies = shuffleArray(poolItems.filter(x => x.name !== target.name))
     .slice(0, 3)
     .map(x => x.name);
 
   return {
-    splashKind: chosenPool.kind,
-    defaultQ: chosenPool.defaultQ,
+    splashKind,
+    defaultQ,
     target,
     dummies,
   };
 }
 
+function pickRandomSplashTarget(poolMode = 'both') {
+  const candidates = [];
+  if ((poolMode === 'both' || poolMode === 'character') && charSplashList.length > 0) {
+    charSplashList.forEach(item => candidates.push(buildSplashTargetEntry('character', item, charSplashList)));
+  }
+  if ((poolMode === 'both' || poolMode === 'weapon') && weaponSplashList.length > 0) {
+    weaponSplashList.forEach(item => candidates.push(buildSplashTargetEntry('weapon', item, weaponSplashList)));
+  }
+  if (candidates.length === 0) return null;
+  return candidates[Math.floor(Math.random() * candidates.length)];
+}
+
+// 通常問題・名刺・シルエット画像（キャラ／武器）をすべて「1問＝1枠」で展開
 function getExpandedVarietyQuestions() {
   const expanded = [];
   for (const v of varietyQuestions) {
-    if (v && (v.type === 'namecard_who' || v.type === 'namecard_which')) {
+    if (!v) continue;
+
+    if (v.type === 'namecard_who' || v.type === 'namecard_which') {
       if (namecardList.length >= 4) {
         for (const nc of namecardList) {
           expanded.push({
@@ -574,12 +581,27 @@ function getExpandedVarietyQuestions() {
           });
         }
       }
-    } else if (v && v.type === 'splash_silhouette_who') {
-      const hasAnySplash = (charSplashList.length > 0) || (weaponSplashList.length > 0);
-      if (hasAnySplash) {
-        expanded.push(v);
+    } else if (v.type === 'splash_silhouette_who') {
+      const poolMode = v.poolMode || 'both';
+      if ((poolMode === 'both' || poolMode === 'character') && charSplashList.length > 0) {
+        for (const item of charSplashList) {
+          expanded.push({
+            ...v,
+            id: `${v.id || 'splash'}_char_${item.fileName || item.name}`,
+            _splashTarget: buildSplashTargetEntry('character', item, charSplashList),
+          });
+        }
       }
-    } else if (v) {
+      if ((poolMode === 'both' || poolMode === 'weapon') && weaponSplashList.length > 0) {
+        for (const item of weaponSplashList) {
+          expanded.push({
+            ...v,
+            id: `${v.id || 'splash'}_weapon_${item.fileName || item.name}`,
+            _splashTarget: buildSplashTargetEntry('weapon', item, weaponSplashList),
+          });
+        }
+      }
+    } else {
       expanded.push(v);
     }
   }
@@ -598,8 +620,26 @@ function getBgmSourcePool() {
   });
 }
 
+// バラエティ出題用：通常問題・名刺・シルエット（画像1枚＝1枠）・BGM（曲1曲＝1枠）を1つの同一プールに統合
+function getVarietyCombinedPool() {
+  const baseExpanded = getExpandedVarietyQuestions();
+  const bgmPool = getBgmSourcePool();
+  const seen = new Set();
+  const merged = [];
+
+  for (const item of [...baseExpanded, ...bgmPool]) {
+    if (!item) continue;
+    const key = item.id || item.audioUrl || `${item.type || 'v'}_${item.question}_${item.answer}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    merged.push(item);
+  }
+  return merged;
+}
+
 function buildVarietyQuestionObject(v, kindOverride = null) {
-  const targetKind = kindOverride || (quizKind === 'bgm' ? 'bgm' : 'variety');
+  const isBgmItem = Boolean(v && (v.type === 'bgm_character' || v.audioUrl));
+  const targetKind = kindOverride || (quizKind === 'bgm' ? 'bgm' : (isBgmItem ? 'bgm' : 'variety'));
 
   // ① 名刺：この画像の名刺は誰の？
   if (v && v.type === 'namecard_who' && v._namecardTarget) {
@@ -665,7 +705,7 @@ function buildVarietyQuestionObject(v, kindOverride = null) {
 
   // ③ ガチャスプラッシュ（キャラ／武器）シルエット問題
   if (v && v.type === 'splash_silhouette_who') {
-    const picked = pickRandomSplashTarget(v.poolMode || 'both');
+    const picked = v._splashTarget || pickRandomSplashTarget(v.poolMode || 'both');
     if (picked) {
       const { splashKind, defaultQ, target, dummies } = picked;
       const qTemplate = splashKind === 'weapon'
@@ -700,7 +740,7 @@ function buildVarietyQuestionObject(v, kindOverride = null) {
   }
 
   // ④ 通常のバラエティ・BGM問題
-  const isBgmChar = v.type === 'bgm_character' || targetKind === 'bgm';
+  const isBgmChar = v.type === 'bgm_character' || targetKind === 'bgm' || Boolean(v.audioUrl);
   const matchedMeta = isBgmChar ? findBgmMetaByFileName(v.fileName || v.title || '') : null;
   const resolvedTitle = cleanBgmTitle(matchedMeta?.title || v.title || v.fileName || '');
   const resolvedVol = v.vol || matchedMeta?.vol || '';
@@ -975,7 +1015,7 @@ function getSoloSourcePool() {
   if (quizKind === 'bgm') {
     return getBgmSourcePool();
   }
-  return getExpandedVarietyQuestions();
+  return getVarietyCombinedPool();
 }
 
 function startQuizSession() {
@@ -1079,6 +1119,8 @@ function renderSoloMedia(media) {
     return;
   }
 
+  const isBgmAudio = Boolean(media.audioUrl && (quizKind === 'bgm' || currentQuestion?.kind === 'bgm'));
+
   if (media.imageUrl) {
     const img = document.createElement('img');
     img.src = media.imageUrl;
@@ -1091,19 +1133,18 @@ function renderSoloMedia(media) {
     box.appendChild(img);
   }
   if (media.audioUrl) {
-    const isBgmMode = quizKind === 'bgm';
     const badge = document.createElement('span');
     badge.className = 'quiz-bgm-badge';
     badge.id = 'soloBgmBadge';
-    badge.textContent = isBgmMode ? '⏳ 3秒後にBGM再生開始…' : '🎶 BGM再生中';
+    badge.textContent = isBgmAudio ? '⏳ 3秒後にBGM再生開始…' : '🎶 BGM再生中';
 
     const audio = document.createElement('audio');
     audio.src = media.audioUrl;
     audio.volume = getSavedAudioVolume();
     audio.muted = getSavedAudioMuted();
     audio.controls = true;
-    audio.loop = isBgmMode;
-    audio.autoplay = !isBgmMode;
+    audio.loop = isBgmAudio;
+    audio.autoplay = !isBgmAudio;
     audio.className = 'quiz-media-audio';
     audio.id = 'soloMediaAudio';
     audio.addEventListener('volumechange', () => {
@@ -1114,7 +1155,7 @@ function renderSoloMedia(media) {
     });
     box.append(badge, audio);
 
-    if (isBgmMode) {
+    if (isBgmAudio) {
       const token = soloBgmRoundToken;
       soloBgmDelayTimer = setTimeout(() => {
         if (token !== soloBgmRoundToken) return;
@@ -1417,7 +1458,7 @@ function submitAnswer(value, clickedBtn = null) {
 
   const audio = document.getElementById('soloMediaAudio');
   if (audio) {
-    if (quizKind === 'bgm') {
+    if (quizKind === 'bgm' || currentQuestion?.kind === 'bgm') {
       audio.loop = true;
       if (audio.paused) audio.play().catch(() => {});
       const badge = document.getElementById('soloBgmBadge');
@@ -1715,6 +1756,6 @@ function escapeHtml(str) {
     .replace(/"/g, '&quot;');
 }
 
-window.getQuizVarietyQuestions = () => getExpandedVarietyQuestions();
+window.getQuizVarietyQuestions = () => getVarietyCombinedPool();
 window.buildGenshinVarietyQuestion = buildVarietyQuestionObject;
 window.getQuizBgmQuestions = () => getBgmSourcePool();
