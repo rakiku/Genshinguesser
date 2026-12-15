@@ -570,8 +570,8 @@ function getDisplayValue(key, value, char) {
 // ===========================================================================
 
 const WEAPONS_DATA = [
-  { name: "春の水", rarity: 5, weapon_type: "両手剣", base_atk: 741, ascension_stat: "攻撃力", elite_material: "沈積増生物", enemy_material: "合成獣のコア", break_material: "蒼星軍勢の征服", distributed: false, release_version: "7.2"},
-  { name: "白銀の夜明け", rarity: 5, weapon_type: "弓", base_atk: 674, ascension_stat: "会心ダメージ", elite_material: "氷雪の欠片", enemy_material: "幻光の屑", break_material: "氷の皇帝の訣別", distributed: false, release_version: "7.2"},
+  { name: "春の水", rarity: 5, weapon_type: "両手剣", base_atk: 741, ascension_stat: "攻撃力", elite_material: "沈積増生物", enemy_material: "合成獣のコア", break_material: "蒼星軍勢の征服", distributed: false, release_version: "7.3"},
+  { name: "白銀の夜明け", rarity: 5, weapon_type: "弓", base_atk: 674, ascension_stat: "会心ダメージ", elite_material: "氷雪の欠片", enemy_material: "幻光の屑", break_material: "氷の皇帝の訣別", distributed: false, release_version: "7.3"},
   { name: "天空の刃", rarity: 5, weapon_type: "片手剣", base_atk: 608, ascension_stat: "元素チャージ効率", elite_material: "地脈の旧枝", enemy_material: "スライムの液体", break_material: "凛風奔狼の郷愁", distributed: false, release_version: "1.0" },
   { name: "風鷹剣", rarity: 5, weapon_type: "片手剣", base_atk: 674, ascension_stat: "物理ダメージ", elite_material: "重い角笛", enemy_material: "牢固な矢先", break_material: "高塔の王の砕けた夢", distributed: false, release_version: "1.0" },
   { name: "斬山の刃", rarity: 5, weapon_type: "片手剣", base_atk: 608, ascension_stat: "攻撃力", elite_material: "猟兵の刀", enemy_material: "破損した仮面", break_material: "孤雲寒林の神体", distributed: false, release_version: "1.2" },
