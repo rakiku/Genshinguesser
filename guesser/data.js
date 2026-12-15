@@ -572,6 +572,8 @@ function getDisplayValue(key, value, char) {
 // ===========================================================================
 
 const WEAPONS_DATA = [
+  { name: "春の水", rarity: 5, weapon_type: "両手剣", base_atk: 608, ascension_stat: "元素チャージ効率", elite_material: "地脈の旧枝", enemy_material: "スライムの液体", break_material: "凛風奔狼の郷愁", distributed: false, release_version: "1.0" },
+  { name: "白銀の夜明け", rarity: 5, weapon_type: "弓", base_atk: 608, ascension_stat: "元素チャージ効率", elite_material: "地脈の旧枝", enemy_material: "スライムの液体", break_material: "凛風奔狼の郷愁", distributed: false, release_version: "1.0" },
   { name: "天空の刃", rarity: 5, weapon_type: "片手剣", base_atk: 608, ascension_stat: "元素チャージ効率", elite_material: "地脈の旧枝", enemy_material: "スライムの液体", break_material: "凛風奔狼の郷愁", distributed: false, release_version: "1.0" },
   { name: "風鷹剣", rarity: 5, weapon_type: "片手剣", base_atk: 674, ascension_stat: "物理ダメージ", elite_material: "重い角笛", enemy_material: "牢固な矢先", break_material: "高塔の王の砕けた夢", distributed: false, release_version: "1.0" },
   { name: "斬山の刃", rarity: 5, weapon_type: "片手剣", base_atk: 608, ascension_stat: "攻撃力", elite_material: "猟兵の刀", enemy_material: "破損した仮面", break_material: "孤雲寒林の神体", distributed: false, release_version: "1.2" },
@@ -1100,6 +1102,8 @@ const WEAPON_READINGS = {
   "風に遊ぶ弦": ["かぜにあそぶげん"],
   "雪に沈む心": ["ゆきにしずむこころ"],
   "新たなる枝": ["あらたなるえだ"],
+  "白銀の夜明け": ["はくぎんのよあけ","じょこうもち","あなすたーしゃもち"],
+  "春の水": ["はるのみず","だにかもち"],
 };
 
 function normalizeWeapon(raw) {
