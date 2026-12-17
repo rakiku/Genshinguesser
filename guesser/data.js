@@ -41,6 +41,7 @@ const WEEKLY_BOSS_GROUPS = {
   '蝕滅の羽鱗': 'Lord of Eroded Primal Fire', '蝕滅の陽炎': 'Lord of Eroded Primal Fire', '蝕滅の焔角': 'Lord of Eroded Primal Fire',
   '狂人の誓約': 'The Doctor', '賢医の仮面': 'The Doctor', '異端の薬瓶': 'The Doctor',
   '偽りの樹脂': 'Il Dottore', '歪曲した枯れ枝': 'Il Dottore', '冒涜の新芽': 'Il Dottore',
+  '光溢れる幻影の鎧': 'Matrix ','光溢れる幻影の冠': 'Matrix ','光溢れる幻影の根源': 'Matrix ',
 };
 
 /** 特産品グループ（同じ国の特産品）— 国名をキー */
