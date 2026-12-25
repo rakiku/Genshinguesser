@@ -1900,13 +1900,19 @@ async function handleStartGame() {
   document.getElementById('startSection')?.classList.add('hidden');
   setInputEnabled(true);
 
+  // 🌐 オンライン対戦時は answer が非公開(null)のためランダム開示を行わず入力状態のみ更新
+  if (gameMode === 'versus') {
+    updateVersusInputState();
+    return;
+  }
+
   // デイリーモードの場合、保存された状態の復元を試みる
   if (gameMode === 'daily') {
     const raw = localStorage.getItem(LS_DAILY_KEY);
     if (raw) {
       try {
         const data = JSON.parse(raw);
-        if (data.date === getTodayString() && data.genre === genre && data.answerId === answer.id) {
+        if (data.date === getTodayString() && data.genre === genre && answer && data.answerId === answer.id) {
           restoreDailyState();
           return; // 復元できたら初回ランダム開示はスキップ
         }
@@ -1914,8 +1920,8 @@ async function handleStartGame() {
     }
   }
 
-  // 🎮 オンライン対戦を含むすべてのモードで、最初にランダムで1つ解答を開示して始める
-  if (guesses.length === 0) {
+  // 🎮 ソロモードでは最初にランダムで1つ解答を開示して始める
+  if (guesses.length === 0 && answer) {
     const pool = getPool();
     const candidates = pool.filter(x => x.id !== answer.id);
     if (candidates.length > 0) {
@@ -1928,10 +1934,5 @@ async function handleStartGame() {
         updateChallengeInfo();
       }
     }
-  }
-
-  // オンライン対戦の場合の入力可能判定の更新
-  if (gameMode === 'versus') {
-    updateVersusInputState();
   }
 }
