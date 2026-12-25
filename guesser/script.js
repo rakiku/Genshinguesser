@@ -1,6 +1,6 @@
 /**
  * script.js — Genshin Guesser ゲームロジック
- * Daily / Endless / Challenge モード、キャラクター/武器ジャンル、判定、サジェスト、共有を管理。
+ * Daily / Endless / Challenge / Versus モード、キャラクター/武器ジャンル、判定、サジェスト、共有を管理。
  */
 
 'use strict';
@@ -25,7 +25,7 @@ let currentScore    = 0;        // チャレンジスコア
 let versusTurnIndex = 0;
 let versusPlayers   = ['プレイヤー1', 'プレイヤー2'];
 let versusSelfIndex = 0;
-let versusConnection = null; // { code, playerIndex } | null
+let versusConnection = null;
 let versusReady = false;
 let versusRoomState = null;
 let versusTimerSeconds = 0;
@@ -74,11 +74,9 @@ function parseUrlParams() {
   if (r === '5' || r === '4' || r === '45') rarityFilter = r;
 }
 
-/** イベントバインド */
 function bindEvents() {
-  // スタートボタン
   document.getElementById('startGameBtn')?.addEventListener('click', handleStartGame);
-  // モード切替
+
   document.querySelectorAll('.mode-btn').forEach(btn => {
     btn.addEventListener('click', () => {
       const mode = btn.dataset.mode;
@@ -86,10 +84,9 @@ function bindEvents() {
     });
   });
 
-// 遊び方モーダルの開閉イベント
   document.getElementById('howToBtn')?.addEventListener('click', () => openModal('howTo'));
   document.getElementById('howToClose')?.addEventListener('click', () => closeModal('howTo'));
-  document.getElementById('howToOverlay')?.addEventListener('click', () => closeModal('howTo'));  
+  document.getElementById('howToOverlay')?.addEventListener('click', () => closeModal('howTo'));
 
   // オンライン対戦モーダル
   document.getElementById('versusCreateBtn')?.addEventListener('click', () => versusShowPanel('versusCreate'));
@@ -106,45 +103,40 @@ function bindEvents() {
   document.getElementById('requestRematchBtn')?.addEventListener('click', handleVersusRematchRequest);
   document.getElementById('versusLeaveBtn')?.addEventListener('click', handleLeaveVersusRoom);
   document.querySelectorAll('[data-stamp]').forEach(btn => {
-   btn.addEventListener('click', () => handleVersusStamp(btn.dataset.stamp || ''));
+    btn.addEventListener('click', () => handleVersusStamp(btn.dataset.stamp || ''));
   });
 
   if (typeof mpInit === 'function') {
-   mpInit({
-     onConnect: handleVersusSocketConnect,
-     onDisconnect: handleVersusSocketDisconnect,
-     onRoomState: handleVersusRoomState,
-     onGameStarted: handleVersusGameStarted,
-     onGameTimer: handleVersusGameTimer,
-     onGuessResult: handleVersusGuessResult,
-     onTurnTimeout: handleVersusTurnTimeout,
-     onGameEnded: handleVersusGameEnded,
-     onStampReceived: handleVersusStampReceived,
-     onError: handleVersusTransportError,
-   });
+    mpInit({
+      onConnect: handleVersusSocketConnect,
+      onDisconnect: handleVersusSocketDisconnect,
+      onRoomState: handleVersusRoomState,
+      onGameStarted: handleVersusGameStarted,
+      onGameTimer: handleVersusGameTimer,
+      onGuessResult: handleVersusGuessResult,
+      onTurnTimeout: handleVersusTurnTimeout,
+      onGameEnded: handleVersusGameEnded,
+      onStampReceived: handleVersusStampReceived,
+      onError: handleVersusTransportError,
+    });
   }
 
-  // ページ離脱時にルームをクリーンアップ
   window.addEventListener('beforeunload', () => {
-   if (typeof mpDisconnect === 'function') mpDisconnect();
+    if (typeof mpDisconnect === 'function') mpDisconnect();
   });
 
-  // 入力欄
   const input = document.getElementById('guessInput');
   if (input) {
     input.addEventListener('input', onInputChange);
     input.addEventListener('keydown', onInputKeydown);
   }
 
-  // 送信ボタン
   document.getElementById('submitBtn')?.addEventListener('click', submitGuess);
 
-  // サジェスト外クリックで閉じる
   document.addEventListener('click', e => {
     if (!e.target.closest('.input-wrapper')) closeSuggest();
   });
 
-  // 共有ボタン
   document.getElementById('shareBtn')?.addEventListener('click', shareToX);
   document.getElementById('copyBtn')?.addEventListener('click', copyResult);
   document.getElementById('settingsBtn')?.addEventListener('click', openSettingsModal);
@@ -153,14 +145,12 @@ function bindEvents() {
   document.getElementById('settingsSaveBtn')?.addEventListener('click', saveSettingsFromModal);
   document.getElementById('giveUpBtn')?.addEventListener('click', giveUpGame);
 
-  // リセット
   document.getElementById('resetBtn')?.addEventListener('click', () => {
     if (gameMode === 'endless') void initMode('endless');
     else if (gameMode === 'challenge') void initMode('challenge');
     else if (gameMode === 'versus') void initMode('versus');
   });
 
-  // 正解演出クリックで閉じる
   document.getElementById('winOverlay')?.addEventListener('click', closeWinOverlay);
 }
 
@@ -195,7 +185,6 @@ function getCurrentHintFields() {
 }
 
 async function initMode(mode) {
-  // チャレンジモードで正解（クリア）した状態から次の問題へ進むかを判定
   const isNextChallengeRound = (gameMode === 'challenge' && mode === 'challenge' && solved);
 
   gameMode = mode;
@@ -207,25 +196,29 @@ async function initMode(mode) {
   challengeRemain = CHALLENGE_MAX_WRONG;
   versusTurnIndex = 0;
 
-  // クリアして次の問題に進む場合以外は、チャレンジスコアを0にリセット
   if (!isNextChallengeRound) {
     currentScore = 0;
   }
 
-
   clearGuessHistory();
   closeWinOverlay();
   updateShareBtns(false);
-  updateGiveUpBtn(true);
+  updateGiveUpBtn(mode !== 'versus');
+  gameStarted = false;
+  setInputEnabled(false);
 
-  // モード切替ボタン更新
+  if (mode === 'versus') {
+    document.getElementById('startSection')?.classList.add('hidden');
+  } else {
+    document.getElementById('startSection')?.classList.remove('hidden');
+  }
+
   document.querySelectorAll('.mode-btn').forEach(btn => {
     const isActive = btn.dataset.mode === mode;
     btn.classList.toggle('active', isActive);
     btn.setAttribute('aria-pressed', String(isActive));
   });
 
-  // UI更新
   updateGenreIndicator();
   updateModeLabel(mode);
   updateChallengeInfo();
@@ -240,26 +233,23 @@ async function initMode(mode) {
   if (mode === 'daily') {
     await clearVersusConnection(false);
     answer = getDailyItem(pool);
-    document.getElementById('resetBtn')?.classList.add('hidden');
     restoreDailyState();
   } else if (mode === 'versus') {
     if (!await setupVersusSession(pool)) {
       await switchMode('daily');
       return;
     }
-    document.getElementById('resetBtn')?.classList.add('hidden');
+    updateVersusInputState();
   } else {
     await clearVersusConnection(false);
     answer = getRandomItem(pool, answer);
-    document.getElementById('resetBtn')?.classList.remove('hidden');
   }
 
- gameStarted = false;
-  setInputEnabled(false);
-  document.getElementById('startSection')?.classList.remove('hidden');
   const input = document.getElementById('guessInput');
   if (input) { input.value = ''; }
-  document.getElementById('resultBanner')?.classList.add('hidden');
+  if (mode !== 'versus') {
+    document.getElementById('resultBanner')?.classList.add('hidden');
+  }
 }
 
 function updateGenreIndicator() {
@@ -284,28 +274,16 @@ function updateModeLabel(mode) {
   const el = document.getElementById('modeLabel');
   if (el) el.textContent = labels[mode] || '';
 
-  // チャレンジ情報バー
-  const ci = document.getElementById('challengeInfo');
-  if (ci) ci.classList.toggle('hidden', mode !== 'challenge');
+  document.getElementById('challengeInfo')?.classList.toggle('hidden', mode !== 'challenge');
+  document.getElementById('streakInfo')?.classList.toggle('hidden', mode !== 'endless');
+  document.getElementById('versusInfo')?.classList.toggle('hidden', mode !== 'versus');
 
-  // ストリーク情報バー
-  const si = document.getElementById('streakInfo');
-  if (si) si.classList.toggle('hidden', mode !== 'endless');
-
-  // 対戦情報バー
-  const vi = document.getElementById('versusInfo');
-  if (vi) vi.classList.toggle('hidden', mode !== 'versus');
-
-  // リセットボタン表示
   const resetBtn = document.getElementById('resetBtn');
-  if (resetBtn) resetBtn.classList.toggle('hidden', mode === 'daily');
+  if (resetBtn) resetBtn.classList.toggle('hidden', mode === 'daily' || mode === 'versus');
 
-   // ★追加：チャレンジモード時は「設定」ボタンを非表示にする
   const settingsBtn = document.getElementById('settingsBtn');
-  if (settingsBtn) {
-    settingsBtn.classList.toggle('hidden', mode === 'challenge');
-}
-    
+  if (settingsBtn) settingsBtn.classList.toggle('hidden', mode === 'challenge' || mode === 'versus');
+
   updateVersusInfo();
 }
 
@@ -344,11 +322,6 @@ function getDailyItem(pool) {
   return pool[seededIndex(getTodayString() + genre, pool.length)];
 }
 
-function getVersusItem(pool, code) {
-  const seed = `${getTodayString()}-${genre}-${rarityFilter}-${code || ''}`;
-  return pool[seededIndex(seed, pool.length)];
-}
-
 // ---------------------------------------------------------------------------
 // Versus モーダル / セッション管理
 // ---------------------------------------------------------------------------
@@ -385,14 +358,6 @@ function clearVersusPlayerKey(code) {
   }
 }
 
-function getLastVersusRoomCode() {
-  try {
-    return sessionStorage.getItem(LS_VERSUS_LAST_ROOM_KEY) || '';
-  } catch (error) {
-    return '';
-  }
-}
-
 function setLastVersusRoomCode(code) {
   try {
     if (code) sessionStorage.setItem(LS_VERSUS_LAST_ROOM_KEY, code);
@@ -423,8 +388,14 @@ function setCopiedLabel(buttonId, text) {
 function openVersusModal() {
   const createBtn = document.getElementById('doCreateRoomBtn');
   const joinBtn = document.getElementById('doJoinRoomBtn');
-  if (createBtn) createBtn.disabled = false;
-  if (joinBtn) joinBtn.disabled = false;
+  if (createBtn) {
+    createBtn.disabled = false;
+    createBtn.textContent = 'ルームを作成する';
+  }
+  if (joinBtn) {
+    joinBtn.disabled = false;
+    joinBtn.textContent = '参加する';
+  }
   const createTurnTime = document.getElementById('createTurnTimeSelect');
   if (createTurnTime) createTurnTime.value = String(versusRoomState?.rules?.turnTimeSeconds || 60);
   const rematchTurnTime = document.getElementById('rematchTurnTimeSelect');
@@ -467,7 +438,10 @@ function versusSetError(message) {
 
 async function handleDoCreateRoom() {
   const createBtn = document.getElementById('doCreateRoomBtn');
-  if (createBtn) createBtn.disabled = true;
+  if (createBtn) {
+    createBtn.disabled = true;
+    createBtn.textContent = '作成中…';
+  }
   versusSetError('');
 
   try {
@@ -480,23 +454,32 @@ async function handleDoCreateRoom() {
       rules: { turnTimeSeconds },
     });
     finalizeVersusSession(response);
-    showResultBanner('🌐 ルームを作成しました。相手の参加を待っています。', 'success', false);
+    showResultBanner(`🌐 ルームを作成しました！コード「${response.roomCode}」または招待リンクを相手に送ってください。`, 'success', false);
     resolveVersusModal(true);
   } catch (error) {
     versusSetError('ルームの作成に失敗しました: ' + error.message);
-    if (createBtn) createBtn.disabled = false;
+    if (createBtn) {
+      createBtn.disabled = false;
+      createBtn.textContent = 'ルームを作成する';
+    }
   }
 }
 
 async function handleDoJoinRoom() {
   const joinBtn = document.getElementById('doJoinRoomBtn');
-  if (joinBtn) joinBtn.disabled = true;
+  if (joinBtn) {
+    joinBtn.disabled = true;
+    joinBtn.textContent = '接続中…';
+  }
   versusSetError('');
 
   const roomCode = (document.getElementById('roomCodeInput')?.value || '').trim().toUpperCase();
   if (!/^[A-Z0-9]{6}$/.test(roomCode)) {
     versusSetError('6桁の英数字を入力してください。');
-    if (joinBtn) joinBtn.disabled = false;
+    if (joinBtn) {
+      joinBtn.disabled = false;
+      joinBtn.textContent = '参加する';
+    }
     return;
   }
 
@@ -514,7 +497,10 @@ async function handleDoJoinRoom() {
   } catch (error) {
     clearVersusPlayerKey(roomCode);
     versusSetError(error.message);
-    if (joinBtn) joinBtn.disabled = false;
+    if (joinBtn) {
+      joinBtn.disabled = false;
+      joinBtn.textContent = '参加する';
+    }
   }
 }
 
@@ -573,26 +559,29 @@ async function setupVersusSession() {
       return false;
     }
   } else if (!mpIsConfigured()) {
-    showResultBanner('⚠️ オンライン対戦サーバーに接続できません。ローカルでは `npm start` を実行してください。', 'fail', false);
+    showResultBanner('⚠️ オンライン対戦の通信機能を読み込めませんでした。再読み込みしてください。', 'fail', false);
     return false;
   }
 
   hideVersusPanel();
-  const reconnectCode = requestedVersusRoomCode || getLastVersusRoomCode();
-  const reconnectSession = reconnectCode ? loadVersusPlayerSession(reconnectCode) : null;
-  if (reconnectCode && reconnectSession?.playerKey) {
-    try {
-      const response = await mpJoinRoom({
-        code: reconnectCode,
-        guestName: reconnectSession.name || 'プレイヤー',
-        playerKey: reconnectSession.playerKey,
-        expectedSeat: reconnectSession.seat,
-      });
-      finalizeVersusSession(response);
-      showResultBanner('🌐 ルームに再接続しました。', 'success', false);
-      return true;
-    } catch (error) {
-      clearVersusPlayerKey(reconnectCode);
+
+  // 招待URL (?room=XXXXXX) でアクセスした場合のみ直接参加画面・再接続を試みる
+  if (requestedVersusRoomCode) {
+    const reconnectSession = loadVersusPlayerSession(requestedVersusRoomCode);
+    if (reconnectSession?.playerKey) {
+      try {
+        const response = await mpJoinRoom({
+          code: requestedVersusRoomCode,
+          guestName: reconnectSession.name || 'プレイヤー',
+          playerKey: reconnectSession.playerKey,
+          expectedSeat: reconnectSession.seat,
+        });
+        finalizeVersusSession(response);
+        showResultBanner('🌐 ルームに再接続しました。', 'success', false);
+        return true;
+      } catch (error) {
+        clearVersusPlayerKey(requestedVersusRoomCode);
+      }
     }
   }
 
@@ -607,7 +596,7 @@ function handleVersusSocketConnect() {
 
 function handleVersusSocketDisconnect() {
   if (gameMode !== 'versus') return;
-  showResultBanner('⚠️ 接続が切断されました。再接続を試みています…', 'fail', false);
+  showResultBanner('⚠️ 接続が切断されました。', 'fail', false);
   setInputEnabled(false);
   updateVersusInfo();
 }
@@ -655,6 +644,7 @@ function handleVersusRoomState(snapshot) {
   renderVersusStampTimeline();
   updateVersusInfo();
   updateVersusTimerDisplay();
+  updateVersusInputState();
 
   if (snapshot.status === 'finished') {
     handleVersusFinishedState(snapshot);
@@ -674,6 +664,7 @@ function handleVersusGameStarted(payload) {
     false
   );
   updateVersusTimerDisplay();
+  updateVersusInputState();
 }
 
 function handleVersusGameTimer(payload) {
@@ -682,6 +673,7 @@ function handleVersusGameTimer(payload) {
   if (typeof payload.currentTurnIndex === 'number') versusTurnIndex = payload.currentTurnIndex;
   updateVersusTimerDisplay();
   updateVersusInfo();
+  updateVersusInputState();
 }
 
 function handleVersusGuessResult() {
@@ -877,7 +869,6 @@ function updateVersusTimerDisplay() {
 
 function updateVersusInputState() {
   if (gameMode !== 'versus') {
-    // 非対戦モードの場合
     const startSection = document.getElementById('startSection');
     if (startSection) {
       startSection.classList.toggle('hidden', gameStarted);
@@ -885,20 +876,11 @@ function updateVersusInputState() {
     return;
   }
 
-  // 🌐 オンライン対戦モードの場合
-  const isWaiting = !versusRoomState || versusRoomState.status === 'waiting' || !gameStarted;
-  const isHost = versusSelfIndex === 0;
-  
-  const startSection = document.getElementById('startSection');
-  if (startSection) {
-    // 💡 未開始の状態のとき、Player 1（ホスト）にだけスタートボタンを表示する（Player 2には非表示）
-    startSection.classList.toggle('hidden', !(isWaiting && isHost));
-  }
-
+  // オンライン対戦時はスタートボタンを隠し、2人揃って playing になったら自動で入力可否を制御
+  document.getElementById('startSection')?.classList.add('hidden');
   const canInput = Boolean(
     versusRoomState &&
     versusRoomState.status === 'playing' &&
-    gameStarted &&
     versusSelfIndex === versusTurnIndex
   );
   setInputEnabled(canInput);
@@ -1078,7 +1060,6 @@ function onInputKeydown(e) {
   }
 }
 
-/** カタカナをひらがなに変換するヘルパー関数 */
 function katakanaToHiragana(src) {
   if (!src) return '';
   return String(src).replace(/[\u30a1-\u30f6]/g, match => {
@@ -1087,7 +1068,7 @@ function katakanaToHiragana(src) {
 }
 
 function searchItems(query) {
-  const q = katakanaToHiragana(query.toLowerCase()); // 入力をひらがなに統一
+  const q = katakanaToHiragana(query.toLowerCase());
   const guessedIds = new Set(guesses.map(g => g.item.id));
   const pool = getPool();
 
@@ -1095,10 +1076,9 @@ function searchItems(query) {
   for (const item of pool) {
     if (guessedIds.has(item.id)) continue;
     const names = item.displayNames && item.displayNames.length > 0 ? item.displayNames : [item.name];
-    
-    // 登録された名称（正式名称・読み仮名・あだ名・別名）を探索
+
     let matchedName = null;
-    let priority = 99; // 1: 完全一致, 2: 前方一致, 3: 部分一致
+    let priority = 99;
 
     for (const dName of names) {
       const hira = katakanaToHiragana(dName.toLowerCase());
@@ -1124,7 +1104,6 @@ function searchItems(query) {
     }
   }
 
-  // 優先度順、その次は名前順でソートして上位8件を返す
   results.sort((a, b) => {
     if (a.priority !== b.priority) return a.priority - b.priority;
     return a.item.name.localeCompare(b.item.name, 'ja');
@@ -1133,7 +1112,7 @@ function searchItems(query) {
   return results.slice(0, 8);
 }
 
-function showSuggest(results, query) {
+function showSuggest(results) {
   const list = getSuggestListEl();
   if (!list) return;
   currentSuggestions = results;
@@ -1153,7 +1132,6 @@ function showSuggest(results, query) {
     img.onerror = () => { img.style.display = 'none'; };
 
     const span = document.createElement('span');
-    // 登録された名称（読み仮名・別名）でヒットした場合は補助表示する
     if (matchedName && matchedName !== item.name) {
       span.innerHTML = `${item.name} <span style="font-size: 0.8em; opacity: 0.7; margin-left: 4px;">(${matchedName})</span>`;
     } else {
@@ -1185,70 +1163,6 @@ function selectSuggestItem(item) {
   closeSuggest();
   submitGuess();
 }
-/** カタカナをひらがなに変換するヘルパー関数 */
-function katakanaToHiragana(src) {
-  return src.replace(/[\u30a1-\u30f6]/g, match => {
-    return String.fromCharCode(match.charCodeAt(0) - 0x60);
-  });
-}
-
-function searchItems(query) {
-  const q = katakanaToHiragana(query.toLowerCase()); // 入力をひらがなに統一
-  const guessedIds = new Set(guesses.map(g => g.item.id));
-  const pool = getPool();
-  return pool.filter(item => {
-    if (guessedIds.has(item.id)) return false;
-    return item.displayNames.some(name => 
-      katakanaToHiragana(name.toLowerCase()).includes(q) // 候補もひらがなに変換して部分一致判定
-    );
-  }).slice(0, 8);
-}
-
-function showSuggest(results) {
-  const list = document.getElementById('suggestList');
-  if (!list) return;
-  currentSuggestions = results;
-  suggestSelected = -1;
-  if (results.length === 0) { closeSuggest(); return; }
-
-  list.innerHTML = '';
-  results.forEach((item, i) => {
-    const el = document.createElement('div');
-    el.className = 'suggest-item';
-    el.dataset.index = i;
-
-    const img = document.createElement('img');
-    img.src = item.iconUrl;
-    img.alt = item.name;
-    img.className = 'suggest-icon';
-    img.onerror = () => { img.style.display = 'none'; };
-
-    const span = document.createElement('span');
-    span.textContent = item.name;
-
-    el.appendChild(img);
-    el.appendChild(span);
-    el.addEventListener('mousedown', e => { e.preventDefault(); selectSuggestItem(item); });
-    list.appendChild(el);
-  });
-  list.classList.remove('hidden');
-}
-
-function closeSuggest() {
-  document.getElementById('suggestList')?.classList.add('hidden');
-  suggestSelected = -1;
-}
-
-function updateSuggestHighlight(items) {
-  items.forEach((item, i) => item.classList.toggle('highlighted', i === suggestSelected));
-  if (suggestSelected >= 0) items[suggestSelected]?.scrollIntoView({ block: 'nearest' });
-}
-
-function selectSuggestItem(item) {
-  document.getElementById('guessInput').value = item.name;
-  closeSuggest();
-  submitGuess();
-}
 
 // ---------------------------------------------------------------------------
 // 回答送信
@@ -1266,11 +1180,11 @@ async function submitGuess() {
   const input = document.getElementById('guessInput');
   const rawInput = input.value.trim();
   if (!rawInput) return;
-  const name = katakanaToHiragana(rawInput); // 入力をひらがなに統一
+  const name = katakanaToHiragana(rawInput);
 
   const pool = genre === 'weapon' ? WEAPONS : CHARACTERS;
   const item = pool.find(x =>
-    x.displayNames.some(n => katakanaToHiragana(n) === name) // 候補もひらがなに変換して完全一致判定
+    x.displayNames.some(n => katakanaToHiragana(n) === name)
   );
 
   if (!item) {
@@ -1290,19 +1204,18 @@ async function submitGuess() {
   closeSuggest();
   clearInputError();
   if (gameMode === 'versus') {
-   try {
-     await mpSubmitGuess({ guessId: item.id });
-   } catch (error) {
-     showInputError(error.message);
-   }
-   return;
+    try {
+      await mpSubmitGuess({ guessId: item.id });
+    } catch (error) {
+      showInputError(error.message);
+    }
+    return;
   }
   processGuess(item, true);
 }
 
 function processGuess(item, save = true, options = {}) {
   const animateSolve = options.animateSolve !== false;
-  const remoteAction = options.remoteAction === true;
   attempts++;
   const fields = getCurrentHintFields();
   const results = window.GenshinGameLogic
@@ -1316,13 +1229,10 @@ function processGuess(item, save = true, options = {}) {
     solved = true;
     gaveUp = false;
     onSolve(animateSolve);
-  } else {
-    // チャレンジモード: 誤答カウント
-    if (gameMode === 'challenge') {
-      challengeRemain--;
-      updateChallengeInfo();
-      if (challengeRemain <= 0) onChallengeOver();
-    }
+  } else if (gameMode === 'challenge') {
+    challengeRemain--;
+    updateChallengeInfo();
+    if (challengeRemain <= 0) onChallengeOver();
   }
 
   if (gameMode === 'daily' && save) saveDailyState();
@@ -1360,7 +1270,6 @@ function onChallengeOver() {
   const prevBest = parseInt(localStorage.getItem(LS_CHALLENGE_BEST) || '0', 10);
   const isNew = currentScore > prevBest;
   if (isNew) localStorage.setItem(LS_CHALLENGE_BEST, String(currentScore));
-  const hintCount = attempts - guesses.filter(g => g.item.id === answer.id).length;
   showResultBanner(
     `😭 ゲームオーバー！ 正解は「${answer.name}」でした。\nスコア: ${currentScore}${isNew ? ' 🏆 新記録！' : ''} / 最高: ${Math.max(currentScore, prevBest)} / 総ヒント数: ${attempts}`,
     'fail',
@@ -1405,9 +1314,6 @@ async function giveUpGame() {
   onGiveUp(true);
   if (gameMode === 'daily') saveDailyState();
 }
-
-// エンドレス: 不正解で次へ進む機能は resetBtn から呼び出す
-// （エンドレスは誤答でも継続できるが、次の問題へ進むにはリセットボタンを押す）
 
 // ---------------------------------------------------------------------------
 // 判定ロジック
@@ -1457,21 +1363,18 @@ function compareField(field, guess, ans) {
 }
 
 // ---------------------------------------------------------------------------
-// 結果表示（展開状態で追加 — Req 6）
+// 結果表示
 // ---------------------------------------------------------------------------
 function renderGuessRow(entry, rowIndex) {
   const history = document.getElementById('guessHistory');
   if (!history) return;
   const { item, results, actorName } = entry;
-  
-  // ★変更：常に共通のルールで判定させるために、getEnabledFields() に置き換える
   const enabledFields = getEnabledFields();
 
   const wrapper = document.createElement('div');
   wrapper.className = 'guess-row';
   wrapper.dataset.index = rowIndex;
 
-  // --- サマリ（ヘッダー）— 初期: 展開アイコン ▲（展開済み表示）---
   const summary = document.createElement('div');
   summary.className = 'guess-summary';
   summary.setAttribute('role', 'button');
@@ -1511,13 +1414,12 @@ function renderGuessRow(entry, rowIndex) {
 
   const chevron = document.createElement('span');
   chevron.className = 'chevron';
-  chevron.textContent = '▲';  // 初期: 展開済みなので▲
+  chevron.textContent = '▲';
   chevron.setAttribute('aria-hidden', 'true');
   summary.appendChild(chevron);
 
-  // --- 詳細パネル（初期: 展開 — Req 6）---
   const detail = document.createElement('div');
-  detail.className = 'guess-detail';   // hidden クラス無し → 初期展開
+  detail.className = 'guess-detail';
   detail.setAttribute('role', 'region');
   detail.setAttribute('aria-label', item.name + ' の詳細判定');
 
@@ -1537,7 +1439,6 @@ function renderGuessRow(entry, rowIndex) {
     const val = document.createElement('div');
     val.className = 'cell-value';
 
-    // 素材アイコン表示 (Req 6)
     const iconEl = buildMaterialIcon(field.key, item);
     if (iconEl) val.appendChild(iconEl);
 
@@ -1547,8 +1448,7 @@ function renderGuessRow(entry, rowIndex) {
     if (r.arrow) {
       const arrow = document.createElement('span');
       arrow.className = `arrow arrow-${r.arrow}`;
-      
-      arrow.textContent = r.arrow === 'up' ? ' ↑' : ' ↓'; 
+      arrow.textContent = r.arrow === 'up' ? ' ↑' : ' ↓';
       arrow.setAttribute('aria-label', r.arrow === 'up' ? '正解より低い' : '正解より高い');
       val.appendChild(arrow);
     }
@@ -1567,7 +1467,6 @@ function renderGuessRow(entry, rowIndex) {
 
   detail.appendChild(grid);
 
-  // ヘッダータップで折りたたみ (Req 6)
   function toggleDetail() {
     const isOpen = !detail.classList.contains('hidden');
     detail.classList.toggle('hidden', isOpen);
@@ -1585,25 +1484,15 @@ function renderGuessRow(entry, rowIndex) {
   history.insertBefore(wrapper, history.firstChild);
 }
 
-/**
- * 素材アイコン要素を生成する（対象項目のみ）
- * キャラ: 元素、国、突破ボス、週ボス素材、敵素材、天賦本
- * 武器: 武器突破素材、一般敵素材、エリート敵素材
- */
 function buildMaterialIcon(fieldKey, item) {
   const matKeys = {
-    // 🟢 追加：元素と国のアイコン（新設フォルダから取得）
-    element:      () => `${IMAGE_BASE}/elements/${encodeURIComponent(item.element)}.png`,
-    country:      () => `${IMAGE_BASE}/country/${encodeURIComponent(item.country)}.png`,
-    
-    // 🟢 変更：新しいフォルダ構成に合わせたパスに修正
-    talentBoss:   () => `${IMAGE_BASE}/materials/boss/${encodeURIComponent(item.talentBoss)}.png`,
-    talentWeekly: () => `${IMAGE_BASE}/talent_weekly/${encodeURIComponent(item.talentWeekly)}.png`, // talent_weekly フォルダへ
-    talentBook:   () => `${IMAGE_BASE}/talentBook/${encodeURIComponent(item.talentBook)}.png`,     // talentBook フォルダへ
-    enemyMaterial:() => `${IMAGE_BASE}/enemy material/${encodeURIComponent(item.enemyMaterial)}.png`,
-    
-    // 🟢 変更：武器突破素材のパスを WEAPON_BREAK に修正
-  weaponBreakMaterial: () => `${IMAGE_BASE}/WEAPON_BREAK/${encodeURIComponent(item.weaponBreakMaterial)}.png`,
+    element:             () => `${IMAGE_BASE}/elements/${encodeURIComponent(item.element)}.png`,
+    country:             () => `${IMAGE_BASE}/country/${encodeURIComponent(item.country)}.png`,
+    talentBoss:          () => `${IMAGE_BASE}/materials/boss/${encodeURIComponent(item.talentBoss)}.png`,
+    talentWeekly:        () => `${IMAGE_BASE}/talent_weekly/${encodeURIComponent(item.talentWeekly)}.png`,
+    talentBook:          () => `${IMAGE_BASE}/talentBook/${encodeURIComponent(item.talentBook)}.png`,
+    enemyMaterial:       () => `${IMAGE_BASE}/enemy material/${encodeURIComponent(item.enemyMaterial)}.png`,
+    weaponBreakMaterial: () => `${IMAGE_BASE}/WEAPON_BREAK/${encodeURIComponent(item.weaponBreakMaterial)}.png`,
     eliteMaterial:       () => `${IMAGE_BASE}/weapons Enemy material/${encodeURIComponent(item.eliteMaterial)}.png`,
     weaponEnemyMaterial: () => `${IMAGE_BASE}/weapons Enemy material/${encodeURIComponent(item.weaponEnemyMaterial)}.png`,
   };
@@ -1614,12 +1503,12 @@ function buildMaterialIcon(fieldKey, item) {
   img.src = matKeys[fieldKey]();
   img.alt = '';
   img.className = 'mat-icon';
-  img.onerror = () => { img.remove(); }; // 画像がない場合は非表示
+  img.onerror = () => { img.remove(); };
   return img;
 }
 
 // ---------------------------------------------------------------------------
-// 結果バナー
+// 結果バナー & 正解演出 & 共有
 // ---------------------------------------------------------------------------
 function showResultBanner(msg, cls, animate) {
   const banner = document.getElementById('resultBanner');
@@ -1633,9 +1522,6 @@ function showResultBanner(msg, cls, animate) {
   }
 }
 
-// ---------------------------------------------------------------------------
-// 正解演出 (Req 7)
-// ---------------------------------------------------------------------------
 function showWinOverlay(item) {
   const overlay = document.getElementById('winOverlay');
   if (!overlay) return;
@@ -1653,9 +1539,6 @@ function closeWinOverlay() {
   overlay?.setAttribute('aria-hidden', 'true');
 }
 
-// ---------------------------------------------------------------------------
-// 共有機能 (Req 7)
-// ---------------------------------------------------------------------------
 function buildShareText() {
   const fields = getEnabledFields();
   const lines = [];
@@ -1674,11 +1557,7 @@ function buildShareText() {
     lines.push(`#GenshinGuesser チャレンジ [${genreLabel}] スコア:${currentScore}`);
   }
 
-  if (solved) {
-    lines.push(`✅ ${attempts}回で正解！`);
-  } else {
-    lines.push(`❌ 失敗... `);
-  }
+  lines.push(solved ? `✅ ${attempts}回で正解！` : '❌ 失敗... ');
   lines.push('');
 
   [...guesses].reverse().forEach(({ results }) => {
@@ -1697,8 +1576,7 @@ function buildShareText() {
 
 function shareToX() {
   const text = buildShareText();
-  const url = `https://twitter.com/intent/tweet?text=${encodeURIComponent(text)}`;
-  window.open(url, '_blank', 'noopener,noreferrer');
+  window.open(`https://twitter.com/intent/tweet?text=${encodeURIComponent(text)}`, '_blank', 'noopener,noreferrer');
 }
 
 function copyResult() {
@@ -1836,9 +1714,6 @@ function getDisplayValue(key, value, item) {
   }
 }
 
-/**
- * 現在有効なヒントフィールドのリストを取得する（チャレンジモード時は固定）
- */
 function getEnabledFields() {
   if (gameMode === 'versus') {
     return getCurrentHintFields();
@@ -1846,28 +1721,17 @@ function getEnabledFields() {
   const fields = getCurrentHintFields();
   if (gameMode === 'challenge') {
     if (genre === 'character') {
-      // 指定された8項目のみに強制固定する
       const allowedKeys = [
-        'element',      // 元素
-        'weapon',       // 武器種
-        'rarity',       // レアリティ
-        'country',      // 国
-        'energy',       // エネルギー
-        'birthMonth',   // 誕生月
-        'talentBook',   // 天賦本
-        'talentBoss'    // 突破ボス
+        'element', 'weapon', 'rarity', 'country',
+        'energy', 'birthMonth', 'talentBook', 'talentBoss'
       ];
       return fields.filter(f => allowedKeys.includes(f.key));
-    } else {
-      // 武器ジャンルの場合（必要に応じてすべて表示など）
-      return fields;
     }
+    return fields;
   }
-  // 通常モード時は個人の設定を反映
   return fields.filter(f => settings[f.key] !== false);
 }
 
-// モーダルの開閉を制御する共通の関数
 function openModal(name) {
   document.getElementById(name + 'Modal')?.classList.remove('hidden');
   document.getElementById(name + 'Overlay')?.classList.remove('hidden');
@@ -1878,21 +1742,17 @@ function closeModal(name) {
   document.getElementById(name + 'Overlay')?.classList.add('hidden');
 }
 
-/**
- * 回答履歴の表示エリアを空にする関数
- */
 function clearGuessHistory() {
   const history = document.getElementById('guessHistory');
-  if (history) {
-    history.innerHTML = '';
-  }
+  if (history) history.innerHTML = '';
 }
+
 // ---------------------------------------------------------------------------
-// ゲームスタート処理
+// ゲームスタート処理（ソロモード用）
 // ---------------------------------------------------------------------------
 async function handleStartGame() {
-  // 🌐 オンライン対戦の場合、Player 1（ホスト）以外はスタートボタンを押せないようにガード
-  if (gameMode === 'versus' && versusSelfIndex !== 0) {
+  if (gameMode === 'versus') {
+    updateVersusInputState();
     return;
   }
 
@@ -1900,13 +1760,6 @@ async function handleStartGame() {
   document.getElementById('startSection')?.classList.add('hidden');
   setInputEnabled(true);
 
-  // 🌐 オンライン対戦時は answer が非公開(null)のためランダム開示を行わず入力状態のみ更新
-  if (gameMode === 'versus') {
-    updateVersusInputState();
-    return;
-  }
-
-  // デイリーモードの場合、保存された状態の復元を試みる
   if (gameMode === 'daily') {
     const raw = localStorage.getItem(LS_DAILY_KEY);
     if (raw) {
@@ -1914,13 +1767,12 @@ async function handleStartGame() {
         const data = JSON.parse(raw);
         if (data.date === getTodayString() && data.genre === genre && answer && data.answerId === answer.id) {
           restoreDailyState();
-          return; // 復元できたら初回ランダム開示はスキップ
+          return;
         }
       } catch (e) { /* ignore */ }
     }
   }
 
-  // 🎮 ソロモードでは最初にランダムで1つ解答を開示して始める
   if (guesses.length === 0 && answer) {
     const pool = getPool();
     const candidates = pool.filter(x => x.id !== answer.id);
@@ -1928,7 +1780,6 @@ async function handleStartGame() {
       const initialGuess = candidates[Math.floor(Math.random() * candidates.length)];
       processGuess(initialGuess, false, { animateSolve: false });
 
-      // チャレンジモードの場合は最初の自動オープンで残り回数が減らないように補正
       if (gameMode === 'challenge') {
         challengeRemain++;
         updateChallengeInfo();
