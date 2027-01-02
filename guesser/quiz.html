@@ -50,12 +50,11 @@
         </div>
       </div>
 
-      <div class="quiz-option-group" id="quizDiffGroup">
-        <span class="quiz-option-label">難易度（解答形式）</span>
+      <div class="quiz-option-group hidden" id="quizDiffGroup">
+        <span class="quiz-option-label">難易度モード（解答は4択）</span>
         <div class="quiz-pill-row">
-          <button type="button" class="quiz-pill-btn active" data-diff="easy">🟢 イージー</button>
-          <button type="button" class="quiz-pill-btn" data-diff="normal">🟡 ノーマル</button>
-          <button type="button" class="quiz-pill-btn" data-diff="hard">🔴 ハード</button>
+          <button type="button" class="quiz-pill-btn active" data-mode="normal">🟡 ノーマル（易しい問題が出やすい）</button>
+          <button type="button" class="quiz-pill-btn" data-mode="hard">🔴 ハード（全問同じ確率）</button>
         </div>
       </div>
 
@@ -132,7 +131,7 @@
       <!-- A. エントランス -->
       <section class="quiz-setup-card" id="qvEntryCard">
         <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:.75rem; gap:.5rem; flex-wrap:wrap;">
-          <h2 class="quiz-section-title" style="margin:0;">⚡ 対抗早押しクイズ（イージー固定）</h2>
+          <h2 class="quiz-section-title" style="margin:0;">⚡ 対抗早押しクイズ（4択）</h2>
           <div style="display:flex; gap:.4rem; flex-wrap:wrap;">
             <button type="button" class="icon-btn qv-streamer-btn">🎥 配信者モード: OFF</button>
             <button type="button" class="icon-btn qv-mute-btn">🔊 SE: ON</button>
@@ -208,6 +207,12 @@
             <select id="qvRuleDisplayMode">
               <option value="typewriter">文字送り（早押し風）</option>
               <option value="instant">一括表示</option>
+            </select>
+          </label>
+          <label class="qv-rule-item">バラエティの難易度
+            <select id="qvRuleMode">
+              <option value="normal">ノーマル</option>
+              <option value="hard">ハード</option>
             </select>
           </label>
           <label class="qv-rule-item">早押し後の問題文
@@ -371,12 +376,20 @@
       <label>ハードモードで追加許容する表記（カンマ区切り・任意）
         <input type="text" id="vAcceptInput" class="variety-form-input" placeholder="例：でぃるっく, 旦那">
       </label>
-      <label>イージー用ダミー選択肢（3つ / ○×なら1つでも可）
+      <label>ダミー選択肢（3つ / ○×なら1つでも可）
         <div class="variety-dummy-grid">
           <input type="text" id="vDummy1" class="variety-form-input" placeholder="ダミー1">
           <input type="text" id="vDummy2" class="variety-form-input" placeholder="ダミー2">
           <input type="text" id="vDummy3" class="variety-form-input" placeholder="ダミー3">
         </div>
+      </label>
+      <label>難易度（ノーマルモードの出やすさ）
+        <select id="vDifficultyInput" class="variety-form-input">
+          <option value="">自動（ジャンルで判定）</option>
+          <option value="1">★ やさしい（出やすい）</option>
+          <option value="2">★★ ふつう</option>
+          <option value="3">★★★ むずかしい（出にくい）</option>
+        </select>
       </label>
       <label class="v-checkbox-row">
         <input type="checkbox" id="vShowChoicesInput">
@@ -438,11 +451,11 @@
   </div>
 
   <script src="data.js"></script>
-  <script src="quiz-engine.js"></script>
-  <script src="quiz.js"></script>
+  <script src="quiz-engine.js?v=6"></script>
+  <script src="quiz.js?v=6"></script>
   <script src="https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js"></script>
-  <script src="quiz-room-manager.js"></script>
-  <script src="quiz-multiplayer.js"></script>
-  <script src="quiz-versus.js"></script>
+  <script src="quiz-room-manager.js?v=6"></script>
+  <script src="quiz-multiplayer.js?v=6"></script>
+  <script src="quiz-versus.js?v=6"></script>
 </body>
 </html>
