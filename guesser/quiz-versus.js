@@ -268,7 +268,7 @@
 
     const ruleIds = [
       'qvRuleTeamCount', 'qvRuleKind', 'qvRuleQuestionCount',
-      'qvRuleDisplayMode', 'qvRuleHideQuestion', 'qvRulePenalty', 'qvRuleLifeLimit',
+      'qvRuleDisplayMode', 'qvRuleMode', 'qvRuleHideQuestion', 'qvRulePenalty', 'qvRuleLifeLimit',
     ];
     ruleIds.forEach(id => {
       document.getElementById(id)?.addEventListener('change', pushHostRules);
@@ -505,7 +505,7 @@
     if (kind === 'variety') {
       let candidates = varietyList.filter(v => !usedKeys.has(`v:${v.id || v.question}`));
       if (candidates.length === 0) candidates = varietyList;
-      const v = candidates[Math.floor(Math.random() * candidates.length)];
+      const v = candidates[window.GenshinQuizEngine.pickIndex(candidates, rules.difficultyMode || 'normal')];
       return buildVarietyRoomQuestion(v, 'variety', 'v');
     }
 
@@ -626,6 +626,7 @@
         questionCount,
         displayMode,
         hideQuestionOnBuzz,
+        difficultyMode: document.getElementById('qvRuleMode')?.value || 'normal',
         missPenalty,
         lifeLimit,
       });
@@ -751,6 +752,7 @@
       ['qvRuleKind', snap.rules.kind],
       ['qvRuleQuestionCount', String(snap.rules.questionCount)],
       ['qvRuleDisplayMode', snap.rules.displayMode],
+      ['qvRuleMode', snap.rules.difficultyMode || 'normal'],
       ['qvRuleHideQuestion', snap.rules.hideQuestionOnBuzz ? 'hide' : 'show'],
       ['qvRulePenalty', String(snap.rules.missPenalty)],
       ['qvRuleLifeLimit', String(snap.rules.lifeLimit || 0)],
