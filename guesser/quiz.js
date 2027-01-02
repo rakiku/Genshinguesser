@@ -5,7 +5,8 @@
 // ---------------------------------------------------------------------------
 let quizKind = 'data';      // 'data' | 'variety' | 'bgm'
 let quizGenre = 'mix';      // 'mix' | 'character' | 'weapon' | 'silhouette'
-let quizDiff = 'easy';      // 'easy' | 'normal' | 'hard'
+const quizDiff = 'easy';    // 解答形式は4択で固定
+let quizMode = 'normal';    // 'normal' | 'hard'（バラエティの出やすさ）
 let quizRule = 'ten';       // 'ten' | 'endless' | 'challenge'
 
 let varietyQuestions = [];
@@ -238,7 +239,7 @@ function parseQueryParams() {
   const r = p.get('rule');
   if (k === 'data' || k === 'variety' || k === 'bgm') quizKind = k;
   if (g === 'character' || g === 'weapon' || g === 'mix') quizGenre = g;
-  if (d === 'easy' || d === 'normal' || d === 'hard') quizDiff = d;
+  if (d === 'hard') quizMode = 'hard';
   if (r === 'ten' || r === 'endless' || r === 'challenge') quizRule = r;
 }
 
@@ -985,9 +986,9 @@ function bindSetupUI() {
       syncSetupButtons();
     });
   });
-  document.querySelectorAll('[data-diff]').forEach(btn => {
+  document.querySelectorAll('[data-mode]').forEach(btn => {
     btn.addEventListener('click', () => {
-      quizDiff = btn.dataset.diff;
+      quizMode = btn.dataset.mode;
       syncSetupButtons();
     });
   });
@@ -1003,7 +1004,8 @@ function bindSetupUI() {
 function syncSetupButtons() {
   document.querySelectorAll('[data-kind]').forEach(b => b.classList.toggle('active', b.dataset.kind === quizKind));
   document.querySelectorAll('[data-qgenre]').forEach(b => b.classList.toggle('active', b.dataset.qgenre === quizGenre));
-  document.querySelectorAll('[data-diff]').forEach(b => b.classList.toggle('active', b.dataset.diff === quizDiff));
+  document.querySelectorAll('[data-mode]').forEach(b => b.classList.toggle('active', b.dataset.mode === quizMode));
+  document.getElementById('quizDiffGroup')?.classList.toggle('hidden', quizKind !== 'variety');
   document.querySelectorAll('[data-rule]').forEach(b => b.classList.toggle('active', b.dataset.rule === quizRule));
   document.getElementById('quizGenreGroup')?.classList.toggle('hidden', quizKind !== 'data');
 }
@@ -1060,7 +1062,10 @@ function buildNextQuestion() {
   if (varietyQueue.length === 0) {
     varietyQueue = shuffleArray([...pool]);
   }
-  const v = varietyQueue.pop();
+  const idx = quizKind === 'variety'
+    ? window.GenshinQuizEngine.pickIndex(varietyQueue, quizMode)
+    : varietyQueue.length - 1;
+  const [v] = varietyQueue.splice(idx, 1);
   return buildVarietyQuestionObject(v);
 }
 
@@ -1081,7 +1086,7 @@ function loadNextQuestion() {
 
 function updateHud() {
   const kindLabel = { data: 'データクイズ', variety: 'バラエティ', bgm: 'BGMクイズ' }[quizKind] || 'クイズ';
-  const diffLabel = { easy: 'イージー', normal: 'ノーマル', hard: 'ハード' }[quizDiff];
+  const diffLabel = quizKind === 'variety' ? (quizMode === 'hard' ? 'ハード' : 'ノーマル') : '4択';
   document.getElementById('hudModeBadge').textContent = `${kindLabel} / ${diffLabel}`;
 
   const progressText = quizRule === 'ten' ? `第 ${questionNumber} / 10 問` : `第 ${questionNumber} 問`;
@@ -1560,7 +1565,7 @@ function bindResultUI() {
 
 function buildQuizShareText() {
   const kindLabel = { data: 'データクイズ', variety: 'バラエティクイズ', bgm: 'BGMクイズ' }[quizKind] || 'クイズ';
-  const diffLabel = { easy: 'イージー', normal: 'ノーマル', hard: 'ハード' }[quizDiff];
+  const diffLabel = quizKind === 'variety' ? (quizMode === 'hard' ? 'ハード' : 'ノーマル') : '4択';
   const ruleLabel = { ten: '10問', endless: 'エンドレス', challenge: 'チャレンジ' }[quizRule];
   const marks = sessionHistory.map(h => (h.isCorrect ? '⭕' : '❌')).join('');
   return `#GenshinGuesser ${kindLabel} [${diffLabel}/${ruleLabel}]\n結果: ${correctCount}/${sessionHistory.length} 問正解！\n${marks}\nhttps://rakiku.github.io/Genshinguesser/guesser/quiz.html`;
@@ -1622,6 +1627,7 @@ function closeVManage() {
 }
 
 function resetVarietyForm() {
+  document.getElementById('vDifficultyInput').value = '';
   document.getElementById('vEditIndex').value = '';
   document.getElementById('vQuestionInput').value = '';
   document.getElementById('vAnswerInput').value = '';
@@ -1667,6 +1673,8 @@ async function handleSaveVarietyQuestion() {
     dummyChoices: dummies,
     explanation,
   };
+  const difficulty = Number(document.getElementById('vDifficultyInput').value);
+  if (difficulty) entry.difficulty = difficulty;
   if (showChoicesBeforeBuzz) entry.showChoicesBeforeBuzz = true;
   if (imageUrl) entry.imageUrl = imageUrl;
   if (audioUrl) entry.audioUrl = audioUrl;
@@ -1725,6 +1733,7 @@ function renderVarietyAdminList() {
       document.getElementById('vDummy2').value = (q.dummyChoices || [])[1] || '';
       document.getElementById('vDummy3').value = (q.dummyChoices || [])[2] || '';
       document.getElementById('vShowChoicesInput').checked = Boolean(q.showChoicesBeforeBuzz);
+      document.getElementById('vDifficultyInput').value = q.difficulty || '';
       document.getElementById('vImageUrlInput').value = q.imageUrl || '';
       document.getElementById('vAudioUrlInput').value = q.audioUrl || '';
       document.getElementById('vVideoUrlInput').value = q.videoUrl || '';
