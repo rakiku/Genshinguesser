@@ -531,6 +531,30 @@
     return generateDataQuestion('mix', rng, imageBase);
   }
 
+  // ---- バラエティの難易度（1:易 2:中 3:難） ----
+  // 問題データに difficulty があれば優先。無ければジャンルから自動判定。
+  const GENRE_LEVEL = {
+    'モチーフ武器': 1, '世界観・キャラクター・一般知識': 1, '元素反応': 1, 'キャラクター画像': 1,
+    '天賦・スキル名': 3, '天賦・スキル': 3, '料理': 2, '祈願（ガチャ）': 2, 'シルエット': 2, '武器画像': 2, 'BGM': 2,
+    '命の星座（効果・効果名）': 3, '武器効果・効果名': 3, 'アチーブメント': 3, '名刺': 1,
+  };
+  const LEVEL_WEIGHT = { 1: 60, 2: 30, 3: 10 }; // ノーマルモードの出題割合(%)
+
+  function getDifficulty(item) {
+    return Number(item.difficulty) || GENRE_LEVEL[item.genre] || 2;
+  }
+
+  // mode: 'normal' = 難易度で重み付け / 'hard' = 全問題が同じ確率
+  function pickIndex(list, mode, random = Math.random) {
+    if (mode === 'hard') return Math.floor(random() * list.length);
+    const groups = {};
+    list.forEach((item, i) => (groups[getDifficulty(item)] ||= []).push(i));
+    const levels = Object.keys(groups);
+    let r = random() * levels.reduce((sum, l) => sum + (LEVEL_WEIGHT[l] || 0), 0);
+    const level = levels.find(l => (r -= LEVEL_WEIGHT[l] || 0) < 0) || levels[0];
+    return groups[level][Math.floor(random() * groups[level].length)];
+  }
+
   function checkQuizAnswer(questionObj, userInput, difficulty) {
     const raw = String(userInput || '').trim();
     if (!raw) return false;
@@ -612,6 +636,8 @@
     generateDataQuestion,
     getDailyQuizQuestion,
     checkQuizAnswer,
+    getDifficulty,
+    pickIndex,
     searchQuizSuggestions,
     ATTR_READINGS,
   };
