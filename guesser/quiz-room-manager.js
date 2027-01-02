@@ -1394,7 +1394,9 @@
       const missPenalty = roundScore(clampNumber(r.missPenalty, 0, 100, DEFAULT_QUIZ_RULES.missPenalty));
       const lifeLimit = Math.round(clampNumber(r.lifeLimit, 0, 20, DEFAULT_QUIZ_RULES.lifeLimit));
 
-      return { teamCount, kind, questionCount, displayMode, hideQuestionOnBuzz, missPenalty, lifeLimit };
+      const difficultyMode = r.difficultyMode === 'hard' ? 'hard' : 'normal';
+
+      return { teamCount, kind, questionCount, displayMode, hideQuestionOnBuzz, missPenalty, lifeLimit, difficultyMode };
     }
 
     createPlayer({ name, teamIndex, isHost, joinedOrder }) {
